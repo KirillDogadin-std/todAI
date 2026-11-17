@@ -62,7 +62,7 @@ jobs:
   build-macos:
     needs: build
     continue-on-error: true
-    runs-on: macos-14
+    runs-on: macos-latest  # Apple silicon; pinned images get retired
     steps:
       - uses: actions/checkout@v4
       # rustup comes with the runner and follows rust-toolchain.toml.
