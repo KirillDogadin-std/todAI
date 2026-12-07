@@ -275,6 +275,7 @@ fn card_markdown_is_selected_as_shown() {
     let mut h = Harness::new();
     let context = "Run:\n```sh\ncargo test\n```\nthen `git push`.".to_owned();
     h.log.append(Actor::Agent, |_| Ok(Kind::TodoAdd { id: "t2".into(), title: "Ship **it**".into(), context: Some(context) })).unwrap();
+    h.tab.reload_if_dirty_now();
     h.frame(vec![]);
     h.frame(vec![]);
     h.move_to(item("t2"));
@@ -384,6 +385,7 @@ fn mouse_drag_select_then_enter() {
 fn withdrawn_decision_shows_in_done_without_reopen() {
     let mut h = Harness::new();
     h.log.append(Actor::Agent, |_| Ok(Kind::DecisionWithdraw { id: "d2".into() })).unwrap();
+    h.tab.reload_if_dirty_now();
     h.frame(vec![]);
     h.frame(vec![]);
     h.type_keys("G"); // Done header
