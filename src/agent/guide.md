@@ -75,6 +75,33 @@ Updates mean:
 
 Answer the question in the note if there is one. Keep it short.
 
+## Flow
+
+The board also keeps the session's flow: a tree of activities, so the
+operator can see what is being done, what was set aside, and get back to
+it without scrolling the chat or asking you.
+
+    todai flow add BOARD "<what is being done>" [-p fN] [-s "<summary>"] [-l dN]... [-P <file|branch|commit>]... [--parked]
+    todai flow update BOARD fN [-s "<summary>"] [-l dN]... [-P ...]
+    todai flow status BOARD fN active|parked|done|dropped [-n "<note>"]
+
+- **Add a node only when the operator calls a shot**: they pick what to
+  work on, choose between directions, or redirect you. Not for your own
+  sub-steps.
+- Put it under the activity it branched from (`-p`). A new node becomes
+  active: the active nodes are the path down to what you are doing now.
+- **Record the branches not taken** as well, with `--parked`: when work
+  splits ("fix this bug first, the other feature later"), the later one is
+  exactly what gets lost.
+- Titles are short ("Fix presigned URL expiry"). The summary (markdown) is
+  what the operator reads to pick it up again: what and why, and where it
+  stands. Update it when you leave a node. Link the board items it came
+  from or produced (`-l`) and point at files, branches or commits (`-P`).
+- Finished: `status fN done`. Abandoned: `dropped`. Going back to a parked
+  one: `status fN active`.
+- The operator can move nodes too: `flow fN ... set to active by the
+  operator; switch to it` arrives in your updates. Treat it like a decision.
+
 ## Also
 
     todai withdraw BOARD dN   # a decision is no longer needed

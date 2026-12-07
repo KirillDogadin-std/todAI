@@ -118,6 +118,7 @@ Screenshots show `examples/demo.sh`.
 | `todai inbox BOARD` / `todai wait BOARD` | *agent*: read new answers / block until there are some |
 | `todai elaborate BOARD rN [TEXT\|-]` | *agent*: answer an elaboration request |
 | `todai withdraw BOARD dN` | *agent*: drop a decision |
+| `todai flow add\|update\|status BOARD ...` | *agent*: record the session's flow, the activities the operator chose, as a tree (`f` in the window) |
 | `todai show BOARD [--json]` | print the board |
 | `todai memory add`, `find`, `show`, `keys` | decision memory, early ([docs/memory.md](docs/memory.md)) |
 | `todai resolve`, `reopen`, `done`, `undone`, `ask`, `trash` | the operator's actions, from a shell |
