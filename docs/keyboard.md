@@ -30,6 +30,7 @@ The status bar shows the current state: `NORMAL`, `INSERT`, `VISUAL`,
 | `o` · `za` | on an elaboration thread: expand / collapse it (`zo` / `zc` too) |
 | `zR` · `zM` | expand / collapse all elaborations, or only the selected ones |
 | `K` | zoom: open the item or elaboration thread under the cursor in the overlay |
+| `f` | flow: the session's activities as a tree (also `Ctrl+Shift+F` and **Flow** in the top bar) |
 | `e` | elaborate on the whole item; on a thread, follow up on its newest answer |
 | `v` · `V` | select text in the item (visual mode) / select all of it |
 | `za` · `space` | toggle the section (`zo` open, `zc` close) |
@@ -69,6 +70,31 @@ mouse mode.
 | `e` | elaborate on the item / follow up on the thread's newest answer |
 | `Esc` · `q` | close (clicking outside closes too) |
 
+## Flow (overlay)
+
+The session's activities as a tree: what the agent is doing (the **now**
+node and the active path above it), what was set aside (**parked**, amber),
+done and dropped. Agents add a node each time you choose what to work on
+(`todai flow add`). The selected node's details sit beside the tree: where
+it sits, its status, the agent's summary, the board items it links and its
+pointers (files, branches, commits). The **Flow** button says how many
+activities are parked; a folded node shows how many parked ones it hides.
+It owns the keyboard while open; arrows, `Enter`, Home/End and `Esc` also
+work in mouse mode, and the buttons do the rest.
+
+| Keys | Action |
+|---|---|
+| `j` `k` · `Down` `Up` · `gg` `G` | move |
+| `h` · `Left` | fold the node, or go to its parent |
+| `l` · `Right` | unfold the node, or go to its first child |
+| `Enter` · `o` · `space` | fold / unfold |
+| `1`–`9` | open the Nth linked item in the zoom overlay; `Esc` comes back to the tree, and closing the tree leaves the board's cursor on that item |
+| `a` · `p` · `x` · `X` | switch to it (active) / park / done / drop; the agent is told |
+| `c` | jump to what is being done now |
+| `Esc` · `q` · `f` | close (clicking outside closes too) |
+
+Click a node to select it, its triangle (or double-click) to fold it.
+
 ## Typing
 
 Answer fields, todo notes and the elaboration message:
@@ -89,6 +115,7 @@ Answer fields, todo notes and the elaboration message:
 | `Ctrl+Tab` · `Ctrl+Shift+Tab` · `Ctrl+1`–`9` | switch tab |
 | `Ctrl+W` | close the tab (also its `×`); asks first if items wait for you or you started an answer |
 | `Ctrl+O` | the board list (also `gb`, and **Boards** in the top bar) |
+| `Ctrl+Shift+F` | the flow tree (also `f`, and **Flow** in the top bar) |
 | `Ctrl+Q` | close the window, after confirming (`Enter`/`y`, `Esc`/`n`); closing it from the compositor asks too; tabs are restored next time |
 | `Ctrl +` · `Ctrl -` | zoom; also moves the two-column breakpoint |
 

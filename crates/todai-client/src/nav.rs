@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+pub mod flow;
+
 use crate::cardtext::{self, Part};
 use crate::store::{DecisionStatus, Kind, State};
 use crate::textnav as tn;
@@ -190,6 +192,8 @@ pub struct Nav {
     /// (points in the window, rows in the terminal).
     pub zoom_line: f32,
     pub zoom_page: f32,
+    /// The flow tree overlay (`f`).
+    pub flow: flow::FlowNav,
     pub prefix: Option<char>,
     prev_index: usize,
 }
@@ -219,6 +223,7 @@ impl Default for Nav {
             zoom_offset: 0.0,
             zoom_line: 60.0,
             zoom_page: 400.0,
+            flow: flow::FlowNav::default(),
             prefix: None,
             prev_index: 0,
         }
@@ -358,6 +363,9 @@ impl Nav {
         // The zoom overlay owns the keyboard while it is open.
         if self.zoom.is_some() {
             return self.on_zoom_event(ev, state, vim, out);
+        }
+        if self.flow.open {
+            return self.on_flow_event(ev, state, vim, out);
         }
         let grabs_keys = vim && matches!(self.mode, Mode::Normal | Mode::Visual);
         match ev {
@@ -548,6 +556,7 @@ impl Nav {
             }
             '?' => out.toggle_cheatsheet = true,
             'K' => self.zoom_at_cursor(),
+            'f' => self.toggle_flow(state),
             _ => {}
         }
     }

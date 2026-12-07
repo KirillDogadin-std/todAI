@@ -816,3 +816,107 @@ fn the_link_marks_have_glyphs() {
         assert!(h.ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::proportional(14.0), mark)), "no glyph for {mark}");
     }
 }
+
+fn harness_with_flow() -> Harness {
+    use crate::store::FlowStatus;
+    let h = Harness::new();
+    let node = |id: &str, parent: Option<&str>, links: Vec<String>, status| {
+        h.log
+            .append(Actor::Agent, |_| {
+                Ok(Kind::FlowAdd {
+                    id: id.into(),
+                    title: format!("Activity {id}"),
+                    parent: parent.map(Into::into),
+                    summary: Some(format!("**{id}** summary")),
+                    links,
+                    pointers: vec!["src/x.rs".into()],
+                    status,
+                })
+            })
+            .unwrap();
+    };
+    node("f1", None, vec!["d1".into()], FlowStatus::Active);
+    node("f2", Some("f1"), vec![], FlowStatus::Active);
+    node("f3", Some("f1"), vec!["t1".into(), "d2".into()], FlowStatus::Parked);
+    let mut h = h;
+    h.tab.reload_if_dirty_now();
+    h.frame(vec![]);
+    h
+}
+
+#[test]
+fn flow_overlay_keyboard_flow() {
+    use crate::store::FlowStatus;
+    let mut h = harness_with_flow();
+    let board_cursor = h.cursor();
+    h.type_keys("f");
+    assert!(h.tab.nav.flow.open);
+    assert_eq!(h.tab.nav.flow.cursor.as_deref(), Some("f2"), "opens on what is being done now");
+
+    h.type_keys("j");
+    assert_eq!(h.tab.nav.flow.cursor.as_deref(), Some("f3"));
+    assert_eq!(h.cursor(), board_cursor, "board keys don't leak through");
+
+    // Switch to the parked branch: the old focus is parked, by the operator.
+    h.type_keys("a");
+    let s = h.state();
+    assert_eq!(s.flow("f3").unwrap().status, FlowStatus::Active);
+    assert_eq!(s.flow("f2").unwrap().status, FlowStatus::Parked);
+    assert_eq!(s.flow("f3").unwrap().status_by, Actor::Operator);
+
+    // h goes to the parent, h again folds it, l unfolds.
+    h.type_keys("h");
+    assert_eq!(h.tab.nav.flow.cursor.as_deref(), Some("f1"));
+    h.type_keys("h");
+    assert!(h.tab.nav.flow.collapsed.contains("f1"));
+    h.type_keys("l");
+    assert!(!h.tab.nav.flow.collapsed.contains("f1"));
+
+    // 2 opens f3's second link over the tree; Esc comes back to the tree.
+    h.type_keys("jj2");
+    assert_eq!(h.tab.nav.zoom.as_deref(), Some("d2"));
+    h.key(Key::Escape, Modifiers::NONE);
+    assert!(h.tab.nav.zoom.is_none());
+    assert!(h.tab.nav.flow.open, "closing the item returns to the tree");
+    h.key(Key::Escape, Modifiers::NONE);
+    assert!(!h.tab.nav.flow.open);
+    assert_eq!(h.cursor(), Some(item("d2")), "the board is left on the linked item");
+
+    // Reopening keeps the selection.
+    h.type_keys("f");
+    assert_eq!(h.tab.nav.flow.cursor.as_deref(), Some("f3"));
+    h.type_keys("q");
+    assert!(!h.tab.nav.flow.open);
+}
+
+#[test]
+fn flow_overlay_in_mouse_mode_and_empty() {
+    let mut h = Harness::new();
+    h.tab.nav.toggle_flow(&h.tab.state);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.tab.nav.flow.open, "an empty flow still opens, with a hint");
+    h.key(Key::Escape, Modifiers::NONE);
+    assert!(!h.tab.nav.flow.open);
+
+    let mut h = harness_with_flow();
+    h.vim = false;
+    h.type_keys("f");
+    assert!(!h.tab.nav.flow.open, "mouse mode: letters do nothing");
+    h.tab.nav.toggle_flow(&h.tab.state); // the button or Ctrl+Shift+F
+    h.frame(vec![]);
+    h.key(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(h.tab.nav.flow.cursor.as_deref(), Some("f3"), "arrows still move");
+    h.type_keys("x");
+    assert_eq!(h.state().flow("f3").unwrap().status, crate::store::FlowStatus::Parked, "letters don't act");
+}
+
+#[test]
+fn flow_window_glyphs() {
+    let h = Harness::new();
+    h.ctx.set_fonts(super::font_definitions(None, None));
+    let _ = h.ctx.run_ui(RawInput::default(), |_| {});
+    for g in ["›", "●", "…", "→"] {
+        assert!(h.ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::proportional(14.0), g)), "no glyph for {g}");
+    }
+}

@@ -1,5 +1,6 @@
 mod board;
 mod boards;
+mod flow;
 mod input;
 
 use std::os::unix::net::UnixListener;
@@ -52,6 +53,7 @@ const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("o  za", "on an elaboration thread: expand / collapse it"),
             ("zR  zM", "expand / collapse all elaborations (or the selected ones)"),
             ("K", "zoom: open the item or thread large"),
+            ("f", "flow: the session's activities as a tree (Ctrl+Shift+F)"),
             ("Esc", "clear the selection"),
             ("e", "elaborate on the whole item; on a thread, follow up"),
             ("v  V", "select text / select all (visual)"),
@@ -102,6 +104,18 @@ const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Flow (f, Ctrl+Shift+F)",
+        &[
+            ("j k  gg G", "move"),
+            ("h l", "fold / to parent; unfold / to first child"),
+            ("Enter  o", "fold / unfold"),
+            ("1-9", "open the Nth linked item (Esc comes back)"),
+            ("a p x X", "switch to it / park / done / drop"),
+            ("c", "jump to what is being done now"),
+            ("Esc  q  f", "close"),
+        ],
+    ),
+    (
         "Typing (answers, notes, elaborate message)",
         &[("Enter", "submit"), ("Shift+Enter", "newline"), ("Esc", "stop typing / cancel elaborate")],
     ),
@@ -114,6 +128,7 @@ const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Tab  Ctrl+1-9", "switch tab"),
             ("Ctrl+W", "close tab (asks if items wait or an answer is started)"),
             ("Ctrl+O", "board list"),
+            ("Ctrl+Shift+F", "flow tree"),
             ("Ctrl+Q", "close window (asks first; tabs are restored next time)"),
             ("Ctrl +  Ctrl -", "zoom (also moves the two-column breakpoint)"),
         ],
@@ -379,11 +394,20 @@ impl App {
         if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::M) {
             self.toggle_input();
         }
+        if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
+            self.toggle_flow();
+        }
         if shortcut(Modifiers::NONE, Key::F1) {
             self.cheatsheet = !self.cheatsheet;
         }
         if self.cheatsheet && shortcut(Modifiers::NONE, Key::Escape) {
             self.cheatsheet = false;
+        }
+    }
+
+    fn toggle_flow(&mut self) {
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.nav.toggle_flow(&t.state);
         }
     }
 
@@ -599,7 +623,7 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let (mut theme, mut input, mut help, mut boards, mut close) = (false, false, false, false, None);
+        let (mut theme, mut input, mut help, mut boards, mut flow, mut close) = (false, false, false, false, false, None);
         Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (i, t) in self.tabs.iter().enumerate() {
@@ -640,6 +664,12 @@ impl App {
                         .clicked();
                     help = ui.small_button("?").on_hover_text("Keyboard cheatsheet (? or F1)").clicked();
                     boards = ui.small_button("Boards").on_hover_text("Tracked boards: open, create, archive, delete (Ctrl+O, gb)").clicked();
+                    if let Some(t) = self.tabs.get(self.active) {
+                        flow = ui
+                            .small_button(flow_label(&t.state))
+                            .on_hover_text("The session's activities as a tree; parked ones are work set aside (f, Ctrl+Shift+F)")
+                            .clicked();
+                    }
                 });
             });
         });
@@ -657,6 +687,9 @@ impl App {
         }
         if boards {
             self.toggle_boards(ui.ctx());
+        }
+        if flow {
+            self.toggle_flow();
         }
     }
 
@@ -715,6 +748,14 @@ impl App {
                 });
             });
         self.cheatsheet = open;
+    }
+}
+
+/// "Flow", with how many activities are parked.
+fn flow_label(state: &crate::store::State) -> String {
+    match state.flows.iter().filter(|f| f.status == crate::store::FlowStatus::Parked).count() {
+        0 => "Flow".into(),
+        n => format!("Flow · {n} parked"),
     }
 }
 
@@ -838,6 +879,7 @@ fn draw_tab(ui: &mut egui::Ui, tab: &mut Tab, md: &mut CommonMarkCache, vim: boo
     egui::CentralPanel::default_margins().show(ui, |ui| board.left_column(ui, !split));
     actions.extend(board.out);
     tab.nav.end_render();
+    flow::overlay(ui, tab, md, &mut actions);
     zoom_overlay(ui, tab, md);
 
     for kind in actions {
@@ -858,6 +900,7 @@ fn status_bar(ui: &mut egui::Ui, tab: &Tab, vim: bool) {
         ui.horizontal(|ui| {
             let mode = match (vim, tab.nav.mode) {
                 _ if tab.nav.zoom.is_some() => "ZOOM",
+                _ if tab.nav.flow.open => "FLOW",
                 (_, Mode::Insert) => "INSERT",
                 (_, Mode::Prompt) => "ELABORATE",
                 (true, Mode::Visual) => "VISUAL",
@@ -880,6 +923,11 @@ fn status_bar(ui: &mut egui::Ui, tab: &Tab, vim: bool) {
             if tab.error.is_none() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.weak("? keys · Ctrl+Shift+M vim/mouse");
+                    // Where the session is, so it's visible without opening the tree.
+                    if let Some(f) = todai_core::flow::current(&tab.state) {
+                        ui.separator();
+                        ui.add(egui::Label::new(RichText::new(format!("now: {}", f.title)).weak()).truncate());
+                    }
                 });
             }
         });
