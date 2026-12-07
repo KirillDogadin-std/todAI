@@ -41,3 +41,12 @@ jobs:
         run: |
           cargo tree --locked -p todai-tui -e normal > tui-deps.txt
           ! grep -E 'egui|eframe|winit|glow|rusqlite|todai-memory' tui-deps.txt
+
+  # macOS differs where tests notice it late otherwise (file events name
+  # real paths; the release's macOS tarball is built from these tests).
+  test-macos:
+    runs-on: macos-latest  # Apple silicon; pinned images get retired
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
