@@ -191,6 +191,7 @@ differences, because terminals can't send some chords:
 | `Ctrl+Shift+M` (vim / mouse) | none: always vim keys; the mouse works too |
 | `Ctrl+Shift+L` (theme) | none: the terminal's own colours |
 | `Ctrl +` · `Ctrl -` (zoom) | none: elaborations get their own column at 120 columns |
+| `Ctrl+Shift+F` · **Flow** button (flow tree) | `f`; the tree and details sit side by side from 90 columns |
 
 While typing: `Ctrl+A` / `Ctrl+E` line start / end, `Ctrl+U` delete to line
 start, `Ctrl+W` or `Alt+Backspace` delete a word (so `Ctrl+W` closes the tab

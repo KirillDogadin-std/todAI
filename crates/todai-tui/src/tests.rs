@@ -479,3 +479,93 @@ fn c_in_the_board_list_connects_to_a_server() {
     assert!(h.screen().contains("Connected to"), "{}", h.screen());
     assert_eq!(h.app.follows.saved().len(), 1, "and followed");
 }
+
+fn with_flow(h: &mut Harness) {
+    use todai_client::store::FlowStatus;
+    let node = |id: &str, parent: Option<&str>, links: Vec<String>, status| {
+        h.log
+            .append(Actor::Agent, |_| {
+                Ok(Kind::FlowAdd {
+                    id: id.into(),
+                    title: format!("Activity {id}"),
+                    parent: parent.map(Into::into),
+                    summary: Some(format!("Summary of **{id}**")),
+                    links,
+                    pointers: vec!["src/x.rs".into()],
+                    status,
+                })
+            })
+            .unwrap();
+    };
+    node("f1", None, vec!["d1".into()], FlowStatus::Active);
+    node("f2", Some("f1"), vec![], FlowStatus::Active);
+    node("f3", Some("f1"), vec!["t1".into(), "d2".into()], FlowStatus::Parked);
+    h.frame();
+}
+
+#[test]
+fn flow_tree_keys_mouse_and_links() {
+    use todai_client::store::FlowStatus;
+    let mut h = Harness::new(120, 30);
+    with_flow(&mut h);
+    let cursor = h.cursor();
+    h.keys("f");
+    assert!(h.nav().flow.open);
+    assert_eq!(h.nav().flow.cursor.as_deref(), Some("f2"), "opens on what is being done now");
+    let s = h.screen();
+    assert!(s.contains("Flow · 3 activities · 1 parked"), "{s}");
+    assert!(s.contains("├─ ● f2 Activity f2 now"), "{s}");
+    assert!(s.contains("└─ ◐ f3 Activity f3"), "{s}");
+    assert!(s.contains("Summary of f2"), "details of the selected node:\n{s}");
+    assert!(s.contains(" FLOW "), "{s}");
+
+    // q closes the tree, not the app.
+    h.keys("q");
+    assert!(!h.nav().flow.open);
+    assert!(!h.app.confirm_quit);
+    h.keys("f");
+
+    // Clicking a node selects it; the details follow.
+    let (x, y) = h.find("Activity f3");
+    h.click(x, y);
+    assert_eq!(h.nav().flow.cursor.as_deref(), Some("f3"));
+    assert!(h.screen().contains("1 t1 Plug in the keyboard"), "{}", h.screen());
+    assert_eq!(h.cursor(), cursor, "the board underneath doesn't move");
+
+    // Switch to it: the operator's change lands in the log.
+    h.keys("a");
+    let s = h.state();
+    assert_eq!(s.flow("f3").unwrap().status, FlowStatus::Active);
+    assert_eq!(s.flow("f2").unwrap().status, FlowStatus::Parked);
+
+    // A link opens the item over the tree; Esc comes back.
+    h.keys("2");
+    assert_eq!(h.nav().zoom.as_deref(), Some("d2"));
+    assert!(h.screen().contains("Name it?"));
+    h.esc();
+    assert!(h.nav().flow.open && h.nav().zoom.is_none());
+    h.esc();
+    assert!(!h.nav().flow.open);
+    assert_eq!(h.cursor(), Some(item("d2")));
+
+    // Folding the root hides its children and counts the parked one.
+    h.keys("f");
+    h.keys("gg");
+    h.enter();
+    let s = h.screen();
+    assert!(!s.contains("Activity f3"), "{s}");
+    assert!(s.contains("+2 · 1 parked"), "{s}");
+}
+
+#[test]
+fn flow_tree_narrow_and_empty() {
+    let mut h = Harness::new(60, 30);
+    h.keys("f");
+    assert!(h.screen().contains("No flow yet."), "{}", h.screen());
+    h.esc();
+    with_flow(&mut h);
+    h.keys("f");
+    let s = h.screen();
+    assert!(s.contains("Activity f2") && s.contains("Summary of f2"), "tree above details:\n{s}");
+}
+

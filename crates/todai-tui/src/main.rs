@@ -6,6 +6,7 @@
 mod app;
 mod board;
 mod edit;
+mod flow;
 mod markdown;
 mod text;
 mod ui;

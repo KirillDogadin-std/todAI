@@ -46,6 +46,7 @@ pub const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("o  za", "on an elaboration thread: expand / collapse it"),
             ("zR  zM", "expand / collapse all elaborations (or the selected ones)"),
             ("K", "zoom: open the item or thread large"),
+            ("f", "flow: the session's activities as a tree"),
             ("Esc", "clear the selection"),
             ("e", "elaborate on the whole item; on a thread, follow up"),
             ("v  V", "select text / select all (visual)"),
@@ -77,6 +78,18 @@ pub const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("n  p", "next / previous item or thread"),
             ("e", "elaborate on the item / follow up on the thread"),
             ("Esc  q", "close"),
+        ],
+    ),
+    (
+        "Flow (f)",
+        &[
+            ("j k  gg G", "move (wheel too)"),
+            ("h l", "fold / to parent; unfold / to first child"),
+            ("Enter  o", "fold / unfold (click the selected node too)"),
+            ("1-9", "open the Nth linked item (Esc comes back)"),
+            ("a p x X", "switch to it / park / done / drop"),
+            ("c", "jump to what is being done now"),
+            ("Esc  q  f", "close"),
         ],
     ),
     (
@@ -203,6 +216,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 
     status_line(f, app, status);
+    let open = app.tabs.get_mut(app.active).unwrap();
+    if open.tab.nav.flow.open {
+        backdrop(f);
+        crate::flow::draw(f, open, area, &mut app.flow_hits);
+    }
     let open = app.tabs.get_mut(app.active).unwrap();
     if open.tab.nav.zoom.is_some() || open.tab.confirm_trash.is_some() {
         backdrop(f);
@@ -468,6 +486,7 @@ fn status_line(f: &mut Frame, app: &App, r: Rect) {
     let tab = app.tabs.get(app.active).map(|o| &o.tab);
     let mode = match tab.map(|t| (&t.nav, t.nav.mode)) {
         Some((n, _)) if n.zoom.is_some() => "ZOOM",
+        Some((n, _)) if n.flow.open => "FLOW",
         Some((_, Mode::Insert)) => "INSERT",
         Some((_, Mode::Prompt)) => "ELABORATE",
         Some((_, Mode::Visual)) => "VISUAL",
@@ -589,7 +608,7 @@ fn backdrop(f: &mut Frame) {
     }
 }
 
-fn centered(area: Rect, w: u16, h: u16) -> Rect {
+pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
     Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }

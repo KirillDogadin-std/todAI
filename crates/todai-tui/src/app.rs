@@ -77,6 +77,8 @@ pub struct App {
     pub confirm_boards: Option<Action>,
     /// A tab whose closing waits for "are you sure".
     pub confirm_close: Option<usize>,
+    /// The flow tree as drawn last frame, for the mouse.
+    pub flow_hits: crate::flow::Hits,
 }
 
 impl App {
@@ -103,6 +105,7 @@ impl App {
             board_hits: Vec::new(),
             confirm_boards: None,
             confirm_close: None,
+            flow_hits: Default::default(),
         }
     }
 
@@ -580,7 +583,7 @@ impl App {
         };
         let nav = &o.tab.nav;
         let plain_q = k.code == KeyCode::Char('q') && !ctrl && !alt;
-        if plain_q && nav.mode == Mode::Normal && nav.zoom.is_none() && nav.prefix.is_none() {
+        if plain_q && nav.mode == Mode::Normal && nav.zoom.is_none() && !nav.flow.open && nav.prefix.is_none() {
             self.confirm_quit = true;
             return;
         }
@@ -655,6 +658,12 @@ impl App {
                     o.tab.nav.zoom_scroll_to = Some((o.tab.nav.zoom_offset + by).max(0.0));
                     return;
                 }
+                if o.tab.nav.flow.open {
+                    let key = if down { Key::Down } else { Key::Up };
+                    let mut out = Outcome::default();
+                    o.tab.nav.input(&Input::Key { key, pressed: true, mods: Mods::default() }, Env::default(), &o.tab.state, &mut o.tab.drafts, true, &mut out);
+                    return;
+                }
                 if let Some(i) = self.columns.iter().position(|c| c.rect.contains(pos.into())) {
                     let s = &mut o.scroll[i.min(1)];
                     *s = if down { *s + 3 } else { s.saturating_sub(3) };
@@ -672,6 +681,25 @@ impl App {
         if y == 0 {
             if let Some(&(_, _, i)) = self.tab_hits.iter().find(|(a, b, _)| (*a..*b).contains(&x)) {
                 self.active = i;
+            }
+            return;
+        }
+        if let Some(o) = self.tabs.get_mut(self.active)
+            && o.tab.nav.flow.open
+        {
+            if o.tab.nav.zoom.is_some() {
+                return;
+            }
+            // A click on a node selects it; on the selected one, folds it.
+            let r = self.flow_hits.rect;
+            if r.contains(Position::new(x, y))
+                && let Some(id) = self.flow_hits.ids.get((y - r.y) as usize).cloned()
+            {
+                let fl = &mut o.tab.nav.flow;
+                if fl.cursor.as_deref() == Some(id.as_str()) {
+                    fl.toggle_fold(&id);
+                }
+                fl.select(&o.tab.state, &id);
             }
             return;
         }
