@@ -49,4 +49,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked
+      # Every failure in one run: runners are slow to get, reruns expensive.
+      - run: cargo test --locked --no-fail-fast
