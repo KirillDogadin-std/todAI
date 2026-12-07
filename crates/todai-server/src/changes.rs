@@ -243,6 +243,9 @@ mod tests {
         std::fs::write(&path, "").unwrap();
         let changes = Changes::new();
         let sub = changes.subscribe(&path);
+        // macOS delivers events late, in batches: creating b.jsonl above may
+        // still arrive. Let it, then start counting.
+        sub.wait(sub.generation(), Instant::now() + Duration::from_millis(300));
         let seen = sub.generation();
         std::fs::write(dir.path().join("other.jsonl"), "x").unwrap();
         let _ = std::fs::read(&path).unwrap();
