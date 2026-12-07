@@ -422,9 +422,10 @@ fn watch(path: &Path, dirty: Arc<AtomicBool>, wake: Wake) -> Result<notify::Reco
     // writers replace it instead of appending. Access events (open, read,
     // close without writing) are skipped: our own reload opens the file, and
     // reacting to that would reload and repaint forever.
-    let dir = path.parent().unwrap_or(Path::new("/")).to_owned();
-    std::fs::create_dir_all(&dir)?;
-    let target = path.to_owned();
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/")))?;
+    // Events name the file by its real path; watch and compare that.
+    let target = todai_core::dirs::resolved(path);
+    let dir = target.parent().unwrap_or(Path::new("/")).to_owned();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res
             && !ev.kind.is_access()

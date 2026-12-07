@@ -70,7 +70,9 @@ impl Changes {
     /// Watches several files at once: the guard's generation moves when any
     /// of them changes (the change feed waits on every board this way).
     pub fn subscribe_all(&self, paths: &[PathBuf]) -> Subscription<'_> {
-        let mut paths = paths.to_vec();
+        // Keyed by real path: that is how events name files (macOS resolves
+        // symlinks such as /var -> /private/var).
+        let mut paths: Vec<PathBuf> = paths.iter().map(|p| todai_core::dirs::resolved(p)).collect();
         paths.sort();
         paths.dedup();
         {
@@ -185,6 +187,30 @@ impl Drop for Subscription<'_> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_board_reached_through_a_symlink_still_wakes() {
+        // macOS reports /var/... temp files as /private/var/...: a board
+        // subscribed under one name and written under the other must wake.
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::fs::write(real.join("b.jsonl"), "").unwrap();
+        let changes = Changes::new();
+        let sub = changes.subscribe(&link.join("b.jsonl"));
+        let seen = sub.generation();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::OpenOptions::new().append(true).open(real.join("b.jsonl")).unwrap().write_all(b"x\n").unwrap();
+        });
+        let start = Instant::now();
+        sub.wait(seen, start + Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_secs(2), "woken by the write: {:?}", start.elapsed());
+        writer.join().unwrap();
+    }
 
     #[test]
     fn a_write_wakes_the_waiter_well_before_the_safety_recheck() {

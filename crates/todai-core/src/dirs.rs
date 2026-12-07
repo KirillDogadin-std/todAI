@@ -2,6 +2,18 @@
 
 use std::path::PathBuf;
 
+/// `path` with its directory's symlinks resolved, as file watchers report
+/// it: macOS names files by their real path (`/private/var/...` for
+/// `/var/...`), so a watcher comparing against the path it was given would
+/// miss every change. The file itself need not exist; a directory that
+/// doesn't exist leaves the path as it is.
+pub fn resolved(path: &std::path::Path) -> PathBuf {
+    match (path.parent().and_then(|d| std::fs::canonicalize(d).ok()), path.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => path.to_owned(),
+    }
+}
+
 /// `$XDG_CONFIG_HOME/todai`, for user preferences.
 pub fn config_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config", "APPDATA")
@@ -33,4 +45,22 @@ pub fn local_server(dir: &std::path::Path) -> Option<(std::net::SocketAddr, Stri
     let addr = std::fs::read_to_string(dir.join("addr")).ok()?.trim().parse().ok()?;
     let token = std::fs::read_to_string(dir.join("token")).ok()?.trim().to_owned();
     Some((addr, token))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::resolved;
+
+    #[test]
+    fn resolved_follows_the_directory_not_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let want = std::fs::canonicalize(&real).unwrap().join("b.jsonl");
+        assert_eq!(resolved(&link.join("b.jsonl")), want, "the file need not exist");
+        let missing = tmp.path().join("nope/b.jsonl");
+        assert_eq!(resolved(&missing), missing, "an unknown directory is left alone");
+    }
 }
