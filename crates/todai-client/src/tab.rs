@@ -452,6 +452,9 @@ mod tests {
             .append(Actor::Agent, |_| Ok(Kind::TodoAdd { id: "t1".into(), title: "x".into(), context: None }))
             .unwrap();
         let mut tab = Tab::open(path.clone(), Arc::new(|| {}));
+        // macOS may deliver the append above after the watch starts; let
+        // it arrive before the reload under test.
+        std::thread::sleep(Duration::from_millis(300));
         tab.reload_if_dirty();
         std::thread::sleep(Duration::from_millis(300));
         let Source::File { dirty, .. } = &tab.source else { unreachable!() };
