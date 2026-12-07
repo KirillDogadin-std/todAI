@@ -6,6 +6,7 @@
 #   Done          resolved, withdrawn and finished items (select, shift-click, delete)
 #   Elaborations  a long answer to zoom (K / Zoom / double-click), an old one
 #                 that starts collapsed, and one still waiting for the agent
+#   Flow          a tree with active, parked, done and dropped activities (f)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build -q --release
@@ -112,6 +113,21 @@ second abstraction to learn. The scale doesn't justify that yet.
 
 > If you expect more than ~20k writes/s within a year, revisit FoundationDB.
 MD
+
+# Flow (f): a feature that branched into a bug fix and a cascade feature,
+# which got parked while the bug was fixed.
+q $T flow add $F "Sync service: webhook delivery" -l d1 -l d2 -P feature/webhooks \
+  -s "Deliver account events to customer webhooks. Postgres-backed queue (d1), retries per d2."
+q $T flow add $F "Fix S3 presigned URL expiry (AWS SDK bug)" -p f1 -P src/upload/presign.ts \
+  -s "Payload links expire after 15 min whatever \`Expires\` says: SDK v3 signs with the local clock. **Workaround:** sign with server time."
+q $T flow add $F "Signed webhook payloads (cascade)" -p f1 --parked -l d3 -P docs/webhooks.md \
+  -s "Customers asked to verify payloads, which needs key rotation and a beta flag (d3). **Set aside** to fix the AWS bug first; nothing written yet."
+q $T flow add $F "Reproduce with a mocked clock" -p f2 -s "Integration test that skews the clock 16 min. Fails before the fix."
+$T flow status $F f4 done
+q $T flow add $F "Upgrade the SDK instead" -p f2 --parked -s "3.6 might fix it upstream; unclear."
+$T flow status $F f5 dropped -n "the patch is enough"
+q $T flow add $F "Patch the signer to use server time" -p f2 -l t1 -P src/upload/presign.ts \
+  -s "In progress. Needs the Stripe key (t1) for the end-to-end run."
 
 q $T ack $F
 echo "Board: $F  (agent side: $T inbox $F / $T wait $F)"
