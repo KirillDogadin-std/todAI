@@ -195,3 +195,41 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0.6rem 0; }
 .inbox-link { display: inline-block; margin: 0 0 0.75rem; color: var(--accent); }
 .board-link { color: var(--strong); font-weight: 600; text-decoration: none; }
 #notify { margin-right: 0; }
+
+/* Flow (f): the session's activities as a tree, details beside or below. */
+.flow {
+  position: fixed; inset: 0; z-index: 2;
+  background: rgb(0 0 0 / 0.55);
+  display: flex; align-items: center; justify-content: center;
+  padding: 0.6rem;
+}
+.flow[hidden] { display: none; }
+.flow-panel {
+  width: 100%; max-width: 72rem; max-height: 100%;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  padding: 0.8rem; display: flex; flex-direction: column; gap: 0.5rem;
+}
+.flow-head { display: flex; align-items: center; gap: 0.4rem; }
+.flow-head .close { margin-left: auto; }
+.flow-body { display: grid; grid-template-columns: 1fr; gap: 0.8rem; min-height: 0; overflow: hidden; }
+@media (min-width: 760px) { .flow-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); } }
+.flow-tree, .flow-detail { overflow: auto; max-height: 40vh; }
+@media (min-width: 760px) { .flow-tree, .flow-detail { max-height: 72vh; } }
+.flow-tree { list-style: none; margin: 0; padding: 0; }
+.flow-row { display: flex; align-items: baseline; gap: 0.35rem; padding: 0.15rem 0.3rem; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.flow-row.current { outline: none; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.flow-prefix { font-family: ui-monospace, monospace; color: var(--muted); white-space: pre; }
+.flow-title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.flow-title.now { font-weight: 700; color: var(--strong); }
+.flow-title.done, .flow-title.dropped { color: var(--muted); }
+.flow-title.dropped { text-decoration: line-through; }
+.flow-mark.active { color: var(--ok); }
+.flow-mark.parked, .flow-badge.parked { color: #d29922; }
+.flow-mark.done, .flow-mark.dropped { color: var(--muted); }
+.flow-badge { font-size: 0.75rem; color: var(--ok); }
+.flow-heading { margin: 0.2rem 0; color: var(--strong); }
+.flow-status { margin: 0; }
+.flow-sub { margin-top: 0.8rem; }
+.flow-links { list-style: none; padding: 0; margin: 0.3rem 0; }
+.flow-links li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.15rem 0; }
+.flow-keys { margin: 0; }

@@ -5,8 +5,8 @@
 // Notifications are shown by the page through this worker (Android needs
 // that), and a tap on one opens the board it is about.
 
-const CACHE = "todai-shell-v1";
-const SHELL = ["/", "/app.js", "/markdown.js", "/app.css", "/icon.svg", "/manifest.webmanifest"];
+const CACHE = "todai-shell-v2";
+const SHELL = ["/", "/app.js", "/markdown.js", "/flow.js", "/app.css", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

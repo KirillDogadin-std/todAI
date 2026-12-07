@@ -81,6 +81,7 @@ fn web_app_is_served_without_a_token() {
     for (path, ctype) in [
         ("/app.js", "text/javascript"),
         ("/markdown.js", "text/javascript"),
+        ("/flow.js", "text/javascript"),
         ("/sw.js", "text/javascript"),
         ("/app.css", "text/css"),
         ("/manifest.webmanifest", "application/manifest+json"),
@@ -497,4 +498,40 @@ fn the_stream_pushes_feed_answers_as_events() {
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(pushed.boards[0].events.len(), 1);
     assert_ne!(pushed.cursor, base.cursor);
+}
+
+#[test]
+fn flow_is_read_and_moved_by_both_roles() {
+    let f = Fixture::new();
+    let tokens = Tokens::load(&f.dir.path().join("server")).unwrap();
+    let bot = tokens.add("bot", Role::Agent).unwrap();
+    let actions = f.url(&format!("/api/v2/boards/{}/actions", f.id()));
+    let as_bot = |body: Value| {
+        let mut r = f.agent.post(&actions).header("Authorization", format!("Bearer {bot}")).send_json(&body).unwrap();
+        (r.status().as_u16(), r.body_mut().read_json::<Value>().unwrap_or(Value::Null))
+    };
+    // The agent adds nodes through the server; it picks the ids.
+    let (status, ev) = as_bot(json!({"type": "flow.add", "id": "", "title": "Feature", "links": ["d1"]}));
+    assert_eq!((status, ev["id"].as_str()), (200, Some("f1")), "{ev}");
+    as_bot(json!({"type": "flow.add", "id": "", "title": "Bug", "parent": "f1"}));
+    as_bot(json!({"type": "flow.add", "id": "", "title": "Cascade", "parent": "f1", "status": "parked", "summary": "*later*"}));
+    let add = json!({"type": "flow.add", "id": "", "title": "x"});
+    assert_eq!(f.post(&format!("/api/v2/boards/{}/actions", f.id()), add).0, 403, "only agents add nodes");
+
+    let (status, v) = f.get(&format!("/api/v2/boards/{}/flow", f.id()));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["current"], "f2");
+    assert_eq!(v["nodes"][2]["status"], "parked");
+    assert_eq!(v["nodes"][2]["summary"], "*later*");
+    assert_eq!(v["nodes"][0]["links"], json!(["d1"]));
+
+    // The operator switches to the parked branch; the agent can move nodes too.
+    let switch = json!({"type": "flow.status", "id": "f3", "status": "active"});
+    let (status, ev) = f.post(&format!("/api/v2/boards/{}/actions", f.id()), switch);
+    assert_eq!((status, ev["by"].as_str()), (200, Some("operator")), "{ev}");
+    assert_eq!(as_bot(json!({"type": "flow.status", "id": "f2", "status": "done"})).0, 200);
+    let (_, v) = f.get(&format!("/api/v2/boards/{}/flow", f.id()));
+    assert_eq!(v["current"], "f3");
+    assert_eq!(v["nodes"][2]["status_by"], "operator");
+    assert_eq!(v["nodes"][1]["status"], "done");
 }

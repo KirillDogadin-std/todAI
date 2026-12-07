@@ -57,6 +57,7 @@ fn asset(path: &str) -> Option<Reply> {
         "/" | "/index.html" => (text(include_str!("../web/index.html")), "text/html; charset=utf-8"),
         "/app.js" => (text(include_str!("../web/app.js")), "text/javascript; charset=utf-8"),
         "/markdown.js" => (text(include_str!("../web/markdown.js")), "text/javascript; charset=utf-8"),
+        "/flow.js" => (text(include_str!("../web/flow.js")), "text/javascript; charset=utf-8"),
         "/sw.js" => (text(include_str!("../web/sw.js")), "text/javascript; charset=utf-8"),
         "/app.css" => (text(include_str!("../web/app.css")), "text/css; charset=utf-8"),
         "/manifest.webmanifest" => (text(include_str!("../web/manifest.webmanifest")), "application/manifest+json"),
@@ -210,6 +211,7 @@ fn route(shared: &Shared, req: &mut Request) -> Reply {
         (Method::Post, ["boards", id, "unarchive"]) => board(id).map(|p| relocate(shared, id, &p, false)),
         (Method::Post, ["boards", id, "siblings"]) => board(id).and_then(|p| sibling(shared, &p, req)),
         (Method::Get, ["boards", id]) => board(id).map(|p| state(&p)),
+        (Method::Get, ["boards", id, "flow"]) => board(id).map(|p| flow(&p)),
         (Method::Delete, ["boards", id]) => Ok(match shared.registry.remove(id) {
             Ok(true) => Reply { status: 204, body: None, content_type: "" },
             Ok(false) => error(404, format!("no board {id}")),
@@ -287,6 +289,14 @@ fn sibling(shared: &Shared, anchor: &Path, req: &mut Request) -> Result<Reply, R
 fn state(path: &Path) -> Reply {
     match Log::new(path).load_state() {
         Ok((_, state)) => json(200, &BoardView::new(BoardInfo::new(path), &state)),
+        Err(e) => error(500, format!("{e:#}")),
+    }
+}
+
+/// The session's flow tree, for the web app.
+fn flow(path: &Path) -> Reply {
+    match Log::new(path).load_state() {
+        Ok((_, state)) => json(200, &todai_core::api::FlowView::new(BoardInfo::new(path), &state)),
         Err(e) => error(500, format!("{e:#}")),
     }
 }

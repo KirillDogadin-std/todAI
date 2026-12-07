@@ -42,11 +42,12 @@ of the server, client and TUI (CI checks too).
 | `crates/todai-core/src/store/` | the event log: types (`event.rs`), folding into a board (`state.rs`), locked append and read (`mod.rs`) |
 | `crates/todai-core/src/inbox.rs` | turns unprocessed operator events into the text agents receive |
 | `crates/todai-core/src/api.rs` | the HTTP API's wire types and board ids |
+| `crates/todai-core/src/flow.rs` | the flow tree as display rows (depth, branch rails, parked counts) and the current node, for every frontend and `todai show` |
 | `crates/todai-memory/src/` | `lib.rs` (`Memory::open` with WAL and busy timeout, `append`, `events`; `path_for` a project), `schema.rs` (migrations by `user_version`; triggers that refuse UPDATE/DELETE of events), `card.rs` (card types, validation, key normalisation; derived `card`/`key`/`tagged` tables, the card itself read from its `created` event), `format.rs` (gist line, hit block, full card), `recall.rs` (phrase → nearest keys → cards; snapping new keys; the `key_vector` cache per embedder), `embed/` (the `Embedder` trait, the one place to change the model; `potion.rs`: built-in potion-base-8M, int8, from `model/`; `wordpiece.rs`: BERT's tokenizer, pinned to HuggingFace's by `reference.json`) |
 | `crates/todai-server/src/` | `lib.rs` (args, bind, run), `http.rs` (routes, auth, long-poll), `changes.rs` (one shared file watcher that wakes long-polls), `feed.rs` (the change feed across boards), `stream.rs` (the feed as server-sent events), `limit.rs` (lockout after wrong tokens), `service.rs` (`service install`: the user unit, behind a `Manager` trait), `auth.rs` (main and device tokens, roles), `registry.rs` (registered boards, address file) |
 | `src/memory.rs` | `todai memory ...`: finds the project's database, parses card sections from stdin, infers `--from` boards |
 | `src/cli.rs` | every subcommand; also starting the window (`open`, `spawn_window`, `gui_main`) and opening remote boards (`open_remote`) |
-| `crates/todai-client/src/nav.rs` | the keyboard state machine, on its own `Input` type; frontends translate their events into it |
+| `crates/todai-client/src/nav.rs` | the keyboard state machine, on its own `Input` type; frontends translate their events into it. `nav/flow.rs`: the flow overlay's cursor, folds and keys |
 | `crates/todai-client/src/tab.rs` | one open board and its source (file watcher or server long-poll); wakes the frontend through a callback |
 | `crates/todai-client/src/cardtext.rs`, `textnav.rs` | card markdown as styled runs; vim motions over text |
 | `crates/todai-client/src/remote.rs` | HTTP client for the server; saved tokens; registering boards with a local server |
@@ -54,8 +55,8 @@ of the server, client and TUI (CI checks too).
 | `crates/todai-client/src/session.rs`, `config.rs` | open tabs (one file per frontend), restored at startup; theme and input mode |
 | `crates/todai-client/src/tracked.rs`, `manage.rs`, `boardlist.rs` | the board list: the tracked-boards index (append-only `$XDG_STATE_HOME/todai/tracked`) and per-board summaries; archive / unarchive / delete-to-trash / create as whole-file moves; the list's rows, filter, marks and keys, drawn by `src/gui/boards.rs` |
 | `crates/todai-client/src/follow.rs` | followed servers: a thread per server long-polls its change feed (re-lists every 15 s on servers without one); new boards open as tabs |
-| `src/gui/` | the window: `mod.rs` (app, tabs, panels, dialogs, cheatsheet), `board.rs` (rendering), `input.rs` (egui events → `nav::Input`) |
-| `crates/todai-tui/src/` | the terminal board: `app.rs` (tabs, socket, key routing), `ui.rs` (frame, overlays, cheatsheet), `board.rs` (cards as lines), `markdown.rs`, `text.rs` (wrapping), `edit.rs` (the field being typed into) |
+| `src/gui/` | the window: `mod.rs` (app, tabs, panels, dialogs, cheatsheet), `board.rs` (rendering), `flow.rs` (the flow overlay), `input.rs` (egui events → `nav::Input`) |
+| `crates/todai-tui/src/` | the terminal board: `app.rs` (tabs, socket, key routing), `ui.rs` (frame, overlays, cheatsheet), `flow.rs` (the flow overlay), `board.rs` (cards as lines), `markdown.rs`, `text.rs` (wrapping), `edit.rs` (the field being typed into) |
 | `src/agent/` | what agents see: `guide.md` (the protocol), the skill, `claude.rs` (hooks), `pi-extension.ts`, `setup.rs` (install / remove) |
 
 ## Board state

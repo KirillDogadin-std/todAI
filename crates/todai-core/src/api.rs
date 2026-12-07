@@ -276,6 +276,64 @@ impl BoardView {
     }
 }
 
+/// `GET /api/v2/boards/{id}/flow`: the session's flow, the activities the
+/// operator chose, as nodes in the order they were added (a parent always
+/// comes before its children).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FlowView {
+    pub board: BoardInfo,
+    pub last_seq: u64,
+    /// The deepest active node: what is being done now.
+    pub current: Option<String>,
+    pub nodes: Vec<FlowNodeView>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FlowNodeView {
+    pub id: String,
+    pub title: String,
+    pub parent: Option<String>,
+    /// Markdown, written by the agent.
+    pub summary: Option<String>,
+    /// Board items (decisions, todos) it links; some may have been removed.
+    pub links: Vec<String>,
+    /// Files, branches, commits.
+    pub pointers: Vec<String>,
+    /// `active`, `parked`, `done` or `dropped`.
+    pub status: String,
+    /// `agent` or `operator`: who set the status last.
+    pub status_by: String,
+    pub status_note: Option<String>,
+    /// Unix ms when it was added.
+    pub ts: u64,
+}
+
+impl FlowView {
+    pub fn new(board: BoardInfo, s: &State) -> FlowView {
+        let nodes = s
+            .flows
+            .iter()
+            .map(|f| FlowNodeView {
+                id: f.id.clone(),
+                title: f.title.clone(),
+                parent: f.parent.clone(),
+                summary: f.summary.clone(),
+                links: f.links.clone(),
+                pointers: f.pointers.clone(),
+                status: f.status.as_str().to_owned(),
+                status_by: match f.status_by {
+                    crate::store::Actor::Agent => "agent",
+                    crate::store::Actor::Operator => "operator",
+                }
+                .to_owned(),
+                status_note: f.status_note.clone(),
+                ts: f.ts,
+            })
+            .collect();
+        FlowView { board, last_seq: s.last_seq, current: crate::flow::current(s).map(|f| f.id.clone()), nodes }
+    }
+}
+
 /// The body of every non-2xx reply.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ApiError {

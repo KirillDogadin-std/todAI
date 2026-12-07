@@ -106,7 +106,10 @@ reopen, trash, and ask for an elaboration (select text first to ask about
 just that, or tap **Ask** for the whole item). Changes show up live, on the
 board list too (counts, new boards). **Everything waiting** (`#/inbox`)
 puts the pending decisions and todos of every board on one page, to answer
-in a row.
+in a row. **Flow** in a board's header (or `f`) shows the session's
+activities as a tree: tap a node for the agent's summary, its linked cards
+(tap one to jump to it) and pointers, and switch to, park, finish or drop
+it.
 
 - **Install it** from the browser's menu (Add to Home screen / Install
   app) for its own icon and window; it starts without a connection and
@@ -120,7 +123,9 @@ in a row.
 - **Keys** (with a keyboard; `?` shows them): `j`/`k` next/previous card
   or board, `Enter` answer the card (or open the board), `1`–`9` pick an
   option, `Ctrl+Enter` send from a field, `Esc` leave the field, `e` ask
-  about the card, `h` board list, `a` everything waiting, `/` filter.
+  about the card, `h` board list, `a` everything waiting, `/` filter,
+  `f` flow (in it: `j`/`k` move, `h`/`l` fold, `1`–`9` open a linked card,
+  `a` `p` `x` `X` switch to / park / done / drop, `c` now, `Esc` close).
 
 To pair a phone, start the server where the phone can reach it (see below),
 then on that machine:
@@ -181,6 +186,7 @@ stable on their own.
 | `POST /api/v2/boards/{id}/archive` · `/unarchive` | move the board file into `.agents/todai/archive/` or back; `200` with the board under its **new id**; `409` if already there, or if a live board of that name exists again |
 | `POST /api/v2/boards/{id}/siblings` `{"name"}` | create an empty board `name` in board `id`'s project (its `.agents/todai/`) and serve it; `201` with the new board; `422` for a bad or taken name |
 | `GET /api/v2/boards/{id}` | the board as the operator sees it (`BoardView`, below) |
+| `GET /api/v2/boards/{id}/flow` | the session's flow tree (`FlowView`, below) |
 | `GET /api/v2/boards/{id}/events?after=SEQ&wait=SECS` | `{"events", "last_seq", "reset"?}`: events with `seq > after` |
 | `GET /api/v2/changes?cursor=C&wait=SECS` | `ChangeFeed`: what changed on any served board since `cursor`, in one long-poll (below) |
 | `GET /api/v2/stream?cursor=C` | the same answers pushed as server-sent events on one open response (below) |
@@ -253,6 +259,25 @@ API v1 (todai 0.4.0) returned `path` instead of `project`. A window and a
 server that speak different versions refuse each other with a message
 naming both.
 
+### Flow view
+
+```json
+{"board": {"id": "…", "name": "main", "project": "todai"}, "last_seq": 31,
+ "current": "f6",
+ "nodes": [{"id": "f1", "title": "Webhook delivery", "parent": null,
+            "summary": "markdown", "links": ["d1"], "pointers": ["feature/webhooks"],
+            "status": "active", "status_by": "agent", "status_note": null, "ts": 1796…}]}
+```
+
+Nodes come in the order they were added, so a parent precedes its
+children. `status` is `active`, `parked`, `done` or `dropped`; the active
+nodes form one path from a root, and `current` is its deepest node, what is
+being done now. `links` are decision and todo ids, which may have been
+removed from the board since. Added in todai 0.9 without an API version
+bump; older servers answer `404`. Boards with flow events can't be read by
+todai before 0.9 at all: an older window or TUI shows an error for such a
+board, local or remote. Update every frontend with the server.
+
 ### Following a board
 
 Ask for `events?after=0` once and fold the result (or start from the board
@@ -307,9 +332,10 @@ With an operator token (the main token or a device token) only operator
 event types are accepted (`decision.resolve`, `decision.reopen`,
 `todo.done`, `todo.undone`, `elab.request`, `item.trash`); with an agent
 token (`device add NAME --agent`) only agent types (`decision.add`,
-`todo.add`, `decision.withdraw`, `elab.add`, `ack`). The other kind gets
-`403`. The server assigns new ids (`id` of `decision.add` / `todo.add`,
-`rid` of `elab.request`), whatever the body says; read them from the
+`todo.add`, `decision.withdraw`, `elab.add`, `ack`, `flow.add`,
+`flow.update`). `flow.status` is accepted from both. The other kind gets
+`403`. The server assigns new ids (`id` of `decision.add` / `todo.add` /
+`flow.add`, `rid` of `elab.request`), whatever the body says; read them from the
 returned event. An action the board's rules refuse (unknown
 id, resolving a withdrawn decision, ...) gets `422` and is not written.
 

@@ -4,6 +4,7 @@
 // textContent (see markdown.js).
 
 import { renderMarkdown, plainText } from "./markdown.js";
+import { Flow } from "./flow.js";
 
 const API = "/api/v2";
 const TOKEN_KEY = "todai-token";
@@ -460,11 +461,45 @@ const waiting = (v) => v.decisions.filter((d) => d.status === "pending").length 
 
 const drafts = new Map(); // input key -> text, kept across re-renders
 
+// The flow overlay (f), for whichever board is on screen.
+const flow = new Flow({
+  load: () => api(`/boards/${screen.board}/flow`),
+  board: () => screen?.view,
+  setStatus: (id, status) => screen?.view && send(screen.view, { type: "flow.status", id, status }),
+  openItem: (id) => revealCard(id),
+});
+
+// Scrolls to an item's card (opening Done if it is there) and marks it.
+function revealCard(id) {
+  const c = $("main").querySelector(`article.card[data-item="${CSS.escape(id)}"]`);
+  if (!c) return status(`${id} is no longer on the board`, "error");
+  const d = c.closest("details");
+  if (d) d.open = true;
+  setCurrent(navigable().indexOf(c));
+  c.scrollIntoView({ block: "center" });
+}
+
+// The Flow button: shown on a board, with how many activities are parked.
+function drawFlowButton(fv) {
+  const b = $("flow-btn");
+  b.hidden = !fv;
+  if (!fv) return;
+  const parked = fv.nodes.filter((n) => n.status === "parked").length;
+  b.textContent = parked ? `Flow · ${parked} parked` : "Flow";
+}
+
 async function showBoard(id) {
-  const me = { board: id, refresh: null, onFeed: null };
+  const me = { board: id, view: null, refresh: null, onFeed: null };
   me.refresh = async () => {
-    const view = await api(`/boards/${id}`);
-    if (screen === me) render(view);
+    const [view, fv] = await Promise.all([api(`/boards/${id}`), api(`/boards/${id}/flow`).catch(() => null)]);
+    if (screen !== me) return;
+    me.view = view;
+    render(view);
+    drawFlowButton(fv);
+    if (fv && flow.open) {
+      flow.view = fv;
+      flow.draw();
+    }
   };
   me.onFeed = (f) => {
     if (f.removed?.includes(id)) {
@@ -854,6 +889,7 @@ const KEYS = [
   ["Ctrl+Enter", "in a field: send (Resolve / Done)"],
   ["Esc", "leave the field · close this help"],
   ["e", "ask about the card"],
+  ["f", "flow: the session's activities as a tree (j k, h l fold, 1–9 open a linked card, a p x X switch / park / done / drop)"],
   ["h", "board list"],
   ["a", "everything waiting"],
   ["/", "filter the board list"],
@@ -904,6 +940,8 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey || !$("ask").hidden) return;
+  if (flow.open) return flow.key(e);
+  if (e.key === "f" && screen?.view) return flow.toggle(true);
   const items = navigable();
   const cur = items[current];
   const k = e.key;
@@ -944,7 +982,12 @@ new MutationObserver(() => {
   if (current >= items.length) current = items.length - 1;
   if (current >= 0) items[current]?.classList.add("current");
 }).observe($("main"), { childList: true });
-window.addEventListener("hashchange", () => (current = -1));
+window.addEventListener("hashchange", () => {
+  current = -1;
+  flow.toggle(false);
+  drawFlowButton(null);
+});
+$("flow-btn").addEventListener("click", () => flow.toggle());
 
 setUpWorker();
 setUpNotifications();
