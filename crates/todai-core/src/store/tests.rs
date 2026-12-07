@@ -207,3 +207,80 @@ fn requests_without_parent_still_parse() {
     let e: Event = serde_json::from_str(line).unwrap();
     assert!(matches!(e.kind, Kind::ElabRequest { parent: None, .. }));
 }
+
+fn add_flow(log: &Log, title: &str, parent: Option<&str>, status: FlowStatus) -> String {
+    let e = log
+        .append(Actor::Agent, |s| {
+            Ok(Kind::FlowAdd {
+                id: s.next_flow_id(),
+                title: title.into(),
+                parent: parent.map(Into::into),
+                summary: None,
+                links: vec![],
+                pointers: vec![],
+                status,
+            })
+        })
+        .unwrap();
+    match e.kind {
+        Kind::FlowAdd { id, .. } => id,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn flow_nodes_validate_and_keep_one_active_path() {
+    let (_d, log) = tmp_log();
+    add_decision(&log, "a?");
+    assert_eq!(add_flow(&log, "root", None, FlowStatus::Active), "f1");
+    assert_eq!(add_flow(&log, "bug", Some("f1"), FlowStatus::Active), "f2");
+    assert_eq!(add_flow(&log, "cascade", Some("f1"), FlowStatus::Parked), "f3");
+
+    // Unknown parent or link, empty title, and operators adding nodes are refused.
+    let bad = |by, kind| log.append(by, |_| Ok(kind)).is_err();
+    let node = |parent: &str, links: Vec<String>, title: &str| Kind::FlowAdd {
+        id: "f9".into(),
+        title: title.into(),
+        parent: Some(parent.into()),
+        summary: None,
+        links,
+        pointers: vec![],
+        status: FlowStatus::Active,
+    };
+    assert!(bad(Actor::Agent, node("f7", vec![], "x")));
+    assert!(bad(Actor::Agent, node("f1", vec!["d5".into()], "x")));
+    assert!(bad(Actor::Agent, node("f1", vec![], " ")));
+    assert!(bad(Actor::Operator, node("f1", vec!["d1".into()], "x")));
+    assert!(bad(Actor::Operator, Kind::FlowUpdate { id: "f1".into(), summary: None, links: vec![], pointers: vec![] }));
+
+    let (_, s) = log.load_state().unwrap();
+    assert_eq!(s.flow("f1").unwrap().status, FlowStatus::Active, "an ancestor of the focus stays active");
+    assert_eq!(s.flow("f2").unwrap().status, FlowStatus::Active);
+
+    // The operator switches to the parked branch: the old focus is parked, the root stays.
+    log.append(Actor::Operator, |_| {
+        Ok(Kind::FlowStatus { id: "f3".into(), status: FlowStatus::Active, note: Some("now".into()) })
+    })
+    .unwrap();
+    let (events, s) = log.load_state().unwrap();
+    assert_eq!(s.flow("f1").unwrap().status, FlowStatus::Active);
+    assert_eq!(s.flow("f2").unwrap().status, FlowStatus::Parked);
+    assert_eq!(s.flow("f3").unwrap().status, FlowStatus::Active);
+    assert_eq!(s.flow("f3").unwrap().status_by, Actor::Operator);
+
+    // The agent hears about it.
+    let pending = unprocessed(&events, &s);
+    let text = crate::inbox::summarize(std::path::Path::new("b"), &events, &pending);
+    assert!(text.contains("flow f3 \"cascade\" set to active by the operator; note: now; switch to it"), "{text}");
+
+    // Updates replace the summary and add links once.
+    for _ in 0..2 {
+        log.append(Actor::Agent, |_| {
+            Ok(Kind::FlowUpdate { id: "f3".into(), summary: Some("s".into()), links: vec!["d1".into()], pointers: vec![] })
+        })
+        .unwrap();
+    }
+    let (_, s) = log.load_state().unwrap();
+    assert_eq!(s.flow("f3").unwrap().links, ["d1"]);
+    assert_eq!(s.flow("f3").unwrap().summary.as_deref(), Some("s"));
+}

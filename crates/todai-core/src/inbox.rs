@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::store::{Event, Kind};
+use crate::store::{Event, FlowStatus, Kind};
 
 /// `log` is the whole board; titles come from its add events, so items the
 /// operator already trashed still read properly.
@@ -12,7 +12,11 @@ pub fn summarize(file: &Path, log: &[Event], events: &[&Event]) -> String {
     let title = |id: &str| {
         log.iter()
             .find_map(|e| match &e.kind {
-                Kind::DecisionAdd { id: i, title, .. } | Kind::TodoAdd { id: i, title, .. } if i == id => {
+                Kind::DecisionAdd { id: i, title, .. }
+                | Kind::TodoAdd { id: i, title, .. }
+                | Kind::FlowAdd { id: i, title, .. }
+                    if i == id =>
+                {
                     Some(title.as_str())
                 }
                 _ => None,
@@ -76,6 +80,16 @@ pub fn summarize(file: &Path, log: &[Event], events: &[&Event]) -> String {
                     l.push_str(&format!("; note: {n}"));
                 }
                 l.push_str(&format!("\n  answer with: todai elaborate {f} {rid} - <<'EOF' ... EOF"));
+                l
+            }
+            Kind::FlowStatus { id, status, note } => {
+                let mut l = format!("- flow {id} \"{}\" set to {} by the operator", title(id), status.as_str());
+                if let Some(n) = note {
+                    l.push_str(&format!("; note: {n}"));
+                }
+                if *status == FlowStatus::Active {
+                    l.push_str("; switch to it");
+                }
                 l
             }
             _ => continue,

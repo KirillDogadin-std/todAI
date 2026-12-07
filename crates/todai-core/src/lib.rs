@@ -5,5 +5,6 @@
 pub mod api;
 pub mod boards;
 pub mod dirs;
+pub mod flow;
 pub mod inbox;
 pub mod store;

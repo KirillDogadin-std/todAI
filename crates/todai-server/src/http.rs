@@ -373,7 +373,7 @@ fn poll(changes: &Changes, log: &Log, after: u64, deadline: Instant) -> anyhow::
 /// Appends one event as the caller's role: operator tokens post operator
 /// events, agent tokens (`device add --agent`) agent events. Each is
 /// refused the other's, so an agent token can never answer for the operator.
-/// The server picks new ids (`dN`, `tN`, `rN`), whatever the body says.
+/// The server picks new ids (`dN`, `tN`, `rN`, `fN`), whatever the body says.
 fn action(path: &Path, who: &Principal, req: &mut Request) -> Reply {
     let mut kind: Kind = match read_json(req) {
         Ok(k) => k,
@@ -383,7 +383,7 @@ fn action(path: &Path, who: &Principal, req: &mut Request) -> Reply {
         Role::Operator => Actor::Operator,
         Role::Agent => Actor::Agent,
     };
-    if kind.allowed_actor() != Some(actor) {
+    if kind.allowed_actor().is_some_and(|a| a != actor) {
         return error(403, match actor {
             Actor::Operator => "only operator actions can be posted with this token",
             Actor::Agent => "an agent token can only post agent events",
@@ -395,6 +395,7 @@ fn action(path: &Path, who: &Principal, req: &mut Request) -> Reply {
             Kind::ElabRequest { rid, .. } => *rid = s.next_elab_id(),
             Kind::DecisionAdd { id, .. } => *id = s.next_decision_id(),
             Kind::TodoAdd { id, .. } => *id = s.next_todo_id(),
+            Kind::FlowAdd { id, .. } => *id = s.next_flow_id(),
             _ => {}
         }
         // Validate here too, to tell a refused action from a failed write.

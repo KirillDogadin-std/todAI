@@ -34,8 +34,11 @@ events in order. Always write through `todai`; it validates every event.
 | `elab.add` | agent | `rid`, `text_md` | the explanation, as markdown |
 | `item.trash` | operator | `ids` | remove finished items (resolved or withdrawn decisions, done todos) with their elaborations, and/or elaborations (`rN`) on their own |
 | `ack` | agent | `upto_seq` | the agent has seen operator events up to this seq |
+| `flow.add` | agent | `id` (`fN`), `title`, `parent`? (`fN`), `summary`?, `links`? (item ids), `pointers`? (files, branches, commits), `status`? (default `active`) | a node of the session's flow: an activity the operator chose |
+| `flow.update` | agent | `id`, `summary`?, `links`?, `pointers`? | replace the summary, add links and pointers |
+| `flow.status` | either | `id`, `status` (`active`, `parked`, `done`, `dropped`), `note`? | move a node |
 
-Ids are assigned by the writer: `d`, `t` and `r` followed by a counter.
+Ids are assigned by the writer: `d`, `t`, `r` and `f` followed by a counter.
 Trashed ids are never reused.
 
 `title`, `context` and `text_md` are markdown. On cards, titles and contexts
@@ -54,12 +57,23 @@ paragraph), and markers like backticks are not shown.
 - **Crashes.** A torn last line (no trailing newline) is ignored on read.
 - **Threads.** Requests linked by `parent` form a thread, rooted at the one
   without a parent.
+- **Flow.** Nodes form a forest: a node's `parent` must exist, and its
+  `links` must name decisions or todos that exist or were trashed. Active
+  nodes form one path from a root, the deepest being the current focus:
+  making a node active (by adding it or by `flow.status`) parks every active
+  node that isn't its ancestor. Flow nodes are never trashed.
 - **Trash.** Only finished items and elaborations can be trashed; trashing an
   unanswered elaboration cancels it, and trashing any elaboration in a thread
   trashes the whole thread. Operator actions on a
   trashed item are rejected; the agent's late `decision.withdraw` or
   `elab.add` for one is accepted and ignored, so agents never fail because
   the operator tidied up.
-- **Delivery.** Operator events with `seq` above the highest `ack` are
+- **Delivery.** Operator events (`flow.status` included) with `seq` above the highest `ack` are
   *unprocessed* (except `item.trash`, which agents are never told about). `todai inbox`, `todai wait` and the agent adapters print them
   and then ack exactly the events they printed, so each is delivered once.
+
+## Compatibility
+
+A reader refuses a line whose `type` it doesn't know, so a board with
+`flow.*` events needs todai 0.9 or later everywhere it is read (window, TUI,
+server, agent CLI).

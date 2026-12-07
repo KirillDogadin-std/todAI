@@ -74,6 +74,80 @@ pub enum Kind {
     /// The agent has consumed operator events up to and including `upto_seq`.
     #[serde(rename = "ack")]
     Ack { upto_seq: u64 },
+
+    /// A node of the session's flow: an activity the operator chose to
+    /// pursue, under the activity it branched from.
+    #[serde(rename = "flow.add")]
+    FlowAdd {
+        id: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        /// Board items (`dN`, `tN`) this activity came from or produced.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        links: Vec<String>,
+        /// Free-form pointers: files, branches, commits.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pointers: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_active")]
+        status: FlowStatus,
+    },
+    /// New summary (replaces the old one) and more links or pointers.
+    #[serde(rename = "flow.update")]
+    FlowUpdate {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        links: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pointers: Vec<String>,
+    },
+    /// Either side moves a node between active, parked, done and dropped.
+    #[serde(rename = "flow.status")]
+    FlowStatus {
+        id: String,
+        status: FlowStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FlowStatus {
+    /// In progress. Active nodes form one path from a root; the deepest is
+    /// what the session is doing now. Making a node active parks the active
+    /// nodes that are not its ancestors.
+    #[default]
+    Active,
+    /// Set aside, meant to be picked up later.
+    Parked,
+    Done,
+    Dropped,
+}
+
+impl FlowStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FlowStatus::Active => "active",
+            FlowStatus::Parked => "parked",
+            FlowStatus::Done => "done",
+            FlowStatus::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<FlowStatus> {
+        [FlowStatus::Active, FlowStatus::Parked, FlowStatus::Done, FlowStatus::Dropped]
+            .into_iter()
+            .find(|f| f.as_str() == s)
+    }
+}
+
+fn is_active(s: &FlowStatus) -> bool {
+    *s == FlowStatus::Active
 }
 
 impl Kind {
@@ -84,7 +158,10 @@ impl Kind {
             | Kind::DecisionWithdraw { .. }
             | Kind::TodoAdd { .. }
             | Kind::ElabAdd { .. }
-            | Kind::Ack { .. } => Some(Actor::Agent),
+            | Kind::Ack { .. }
+            | Kind::FlowAdd { .. }
+            | Kind::FlowUpdate { .. } => Some(Actor::Agent),
+            Kind::FlowStatus { .. } => None,
             Kind::DecisionResolve { .. }
             | Kind::DecisionReopen { .. }
             | Kind::TodoDone { .. }

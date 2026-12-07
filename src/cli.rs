@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 
 use crate::{agent, inbox};
 use crate::ipc::{self, Bind, Request};
-use crate::store::{Actor, DecisionStatus, Kind, Log, State, unprocessed};
+use crate::store::{Actor, DecisionStatus, FlowStatus, Kind, Log, State, unprocessed};
 
 #[derive(Parser)]
 #[command(version, about = "Decision & operator-todo board for agent workflows")]
@@ -132,6 +132,9 @@ enum Cmd {
         #[arg(long)]
         no_ack: bool,
     },
+    /// [agent] The session's flow: activities the operator chose, as a tree.
+    #[command(subcommand)]
+    Flow(FlowCmd),
     /// Print the current board.
     Show {
         file: PathBuf,
@@ -169,6 +172,56 @@ enum Cmd {
         #[arg(short, long)]
         parent: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum FlowCmd {
+    /// Add a node: an activity the operator chose. Prints its id (fN).
+    /// It becomes active unless --parked.
+    Add {
+        file: PathBuf,
+        /// What is being done, short.
+        title: String,
+        /// The node this one branched from.
+        #[arg(short, long)]
+        parent: Option<String>,
+        /// Markdown: what and why, where it stands. Enough to pick it up again.
+        #[arg(short, long)]
+        summary: Option<String>,
+        /// A board item (dN, tN) this came from or produced; repeatable.
+        #[arg(short, long = "link")]
+        links: Vec<String>,
+        /// A file, branch or commit to look at; repeatable.
+        #[arg(short = 'P', long = "pointer")]
+        pointers: Vec<String>,
+        /// Record it as set aside for later instead of starting it.
+        #[arg(long)]
+        parked: bool,
+    },
+    /// Replace a node's summary and add links or pointers.
+    Update {
+        file: PathBuf,
+        id: String,
+        #[arg(short, long)]
+        summary: Option<String>,
+        #[arg(short, long = "link")]
+        links: Vec<String>,
+        #[arg(short = 'P', long = "pointer")]
+        pointers: Vec<String>,
+    },
+    /// Set a node active, parked, done or dropped.
+    Status {
+        file: PathBuf,
+        id: String,
+        #[arg(value_parser = parse_flow_status)]
+        status: FlowStatus,
+        #[arg(short, long)]
+        note: Option<String>,
+    },
+}
+
+fn parse_flow_status(s: &str) -> Result<FlowStatus, String> {
+    FlowStatus::parse(s).ok_or_else(|| "one of active, parked, done, dropped".into())
 }
 
 pub fn run(cli: Cli) -> Result<()> {
@@ -287,6 +340,22 @@ pub fn run(cli: Cli) -> Result<()> {
                     std::thread::sleep(Duration::from_secs(3));
                 }
             }
+        }
+        Cmd::Flow(FlowCmd::Add { file, title, parent, summary, links, pointers, parked }) => {
+            let status = if parked { FlowStatus::Parked } else { FlowStatus::Active };
+            let e = board(&file)?.append(Actor::Agent, |s| {
+                Ok(Kind::FlowAdd { id: s.next_flow_id(), title, parent, summary, links, pointers, status })
+            })?;
+            print_id(&e.kind);
+        }
+        Cmd::Flow(FlowCmd::Update { file, id, summary, links, pointers }) => {
+            if summary.is_none() && links.is_empty() && pointers.is_empty() {
+                bail!("nothing to update: give --summary, --link or --pointer");
+            }
+            board(&file)?.append(Actor::Agent, |_| Ok(Kind::FlowUpdate { id, summary, links, pointers }))?;
+        }
+        Cmd::Flow(FlowCmd::Status { file, id, status, note }) => {
+            board(&file)?.append(Actor::Agent, |_| Ok(Kind::FlowStatus { id, status, note }))?;
         }
         Cmd::Show { file, json } => {
             let (_, state) = board(&file)?.load()?;
@@ -468,7 +537,7 @@ fn attach_remote(server: &str, token: Option<&str>, name: Option<&str>) -> Resul
 
 fn print_id(kind: &Kind) {
     match kind {
-        Kind::DecisionAdd { id, .. } | Kind::TodoAdd { id, .. } => println!("{id}"),
+        Kind::DecisionAdd { id, .. } | Kind::TodoAdd { id, .. } | Kind::FlowAdd { id, .. } => println!("{id}"),
         Kind::ElabRequest { rid, .. } => println!("{rid}"),
         _ => {}
     }
@@ -557,6 +626,14 @@ fn render(s: &State) -> String {
     section("Todos", todos);
     section("Decisions made", made);
     section("Done", done);
+    if !s.flows.is_empty() {
+        out.push_str("Flow\n");
+        for l in todai_core::flow::render(s).lines() {
+            out.push_str("  ");
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
     out
 }
 

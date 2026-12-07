@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::{Result, bail};
 use serde::Serialize;
 
-use super::event::{Actor, Event, Kind};
+use super::event::{Actor, Event, FlowStatus, Kind};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
@@ -60,19 +60,38 @@ pub struct Elab {
     pub activity: u64,
 }
 
+/// One node of the session's flow tree.
+#[derive(Clone, Debug, Serialize)]
+pub struct Flow {
+    pub id: String,
+    pub title: String,
+    pub parent: Option<String>,
+    pub summary: Option<String>,
+    pub links: Vec<String>,
+    pub pointers: Vec<String>,
+    pub status: FlowStatus,
+    /// Who set the status last, and their note.
+    pub status_by: Actor,
+    pub status_note: Option<String>,
+    /// Unix ms of the add event.
+    pub ts: u64,
+}
+
 /// Current view of a log, produced by folding its events in order.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct State {
     pub decisions: Vec<Decision>,
     pub todos: Vec<Todo>,
     pub elabs: Vec<Elab>,
+    /// Flow nodes in the order they were added; parents come before children.
+    pub flows: Vec<Flow>,
     pub last_seq: u64,
     pub acked_seq: u64,
     /// Ids of items (and elaborations) the operator trashed.
     pub trashed: BTreeSet<String>,
     // Counters, so ids are never reused after a trash.
     #[serde(skip)]
-    counts: [usize; 3],
+    counts: [usize; 4],
 }
 
 impl State {
@@ -94,6 +113,15 @@ impl State {
 
     pub fn elab(&self, rid: &str) -> Option<&Elab> {
         self.elabs.iter().find(|r| r.rid == rid)
+    }
+
+    pub fn flow(&self, id: &str) -> Option<&Flow> {
+        self.flows.iter().find(|f| f.id == id)
+    }
+
+    /// Direct children of `id` (roots for `None`), oldest first.
+    pub fn flow_children(&self, id: Option<&str>) -> Vec<&Flow> {
+        self.flows.iter().filter(|f| f.parent.as_deref() == id).collect()
     }
 
     /// The first elaboration of `rid`'s thread.
@@ -144,6 +172,22 @@ impl State {
 
     pub fn next_elab_id(&self) -> String {
         format!("r{}", self.counts[2] + 1)
+    }
+
+    pub fn next_flow_id(&self) -> String {
+        format!("f{}", self.counts[3] + 1)
+    }
+
+    /// A decision or todo that is on the board or was trashed.
+    fn item_known(&self, id: &str) -> bool {
+        self.decision(id).is_some() || self.todo(id).is_some() || self.trashed.contains(id)
+    }
+
+    fn check_links(&self, links: &[String]) -> Result<()> {
+        match links.iter().find(|l| !self.item_known(l)) {
+            Some(l) => bail!("no item {l} to link"),
+            None => Ok(()),
+        }
     }
 
     /// A resolved or withdrawn decision, or a done todo.
@@ -219,6 +263,27 @@ impl State {
             Kind::ElabAdd { rid, .. } if self.elab(rid).is_none() => {
                 bail!("no elaboration request {rid}")
             }
+            Kind::FlowAdd { id, title, parent, links, .. } => {
+                if self.flow(id).is_some() {
+                    bail!("flow node {id} already exists");
+                }
+                if title.trim().is_empty() {
+                    bail!("flow node needs a title");
+                }
+                if let Some(p) = parent
+                    && self.flow(p).is_none()
+                {
+                    bail!("no flow node {p}");
+                }
+                self.check_links(links)?;
+            }
+            Kind::FlowUpdate { id, links, .. } => {
+                if self.flow(id).is_none() {
+                    bail!("no flow node {id}");
+                }
+                self.check_links(links)?;
+            }
+            Kind::FlowStatus { id, .. } if self.flow(id).is_none() => bail!("no flow node {id}"),
             Kind::Ack { upto_seq } if *upto_seq > self.last_seq => {
                 bail!("cannot ack seq {upto_seq} beyond last seq {}", self.last_seq)
             }
@@ -287,6 +352,49 @@ impl State {
                 r.activity = e.seq;
             }
             Kind::Ack { upto_seq } => self.acked_seq = self.acked_seq.max(*upto_seq),
+            Kind::FlowAdd { id, title, parent, summary, links, pointers, status } => {
+                self.counts[3] += 1;
+                if *status == FlowStatus::Active {
+                    self.park_off_path(parent.as_deref());
+                }
+                self.flows.push(Flow {
+                    id: id.clone(),
+                    title: title.clone(),
+                    parent: parent.clone(),
+                    summary: summary.clone(),
+                    links: links.clone(),
+                    pointers: pointers.clone(),
+                    status: *status,
+                    status_by: e.by,
+                    status_note: None,
+                    ts: e.ts,
+                })
+            }
+            Kind::FlowUpdate { id, summary, links, pointers } => {
+                let f = self.flow_mut(id);
+                if summary.is_some() {
+                    f.summary = summary.clone();
+                }
+                for l in links {
+                    if !f.links.contains(l) {
+                        f.links.push(l.clone());
+                    }
+                }
+                for p in pointers {
+                    if !f.pointers.contains(p) {
+                        f.pointers.push(p.clone());
+                    }
+                }
+            }
+            Kind::FlowStatus { id, status, note } => {
+                if *status == FlowStatus::Active {
+                    self.park_off_path(Some(id));
+                }
+                let f = self.flow_mut(id);
+                f.status = *status;
+                f.status_by = e.by;
+                f.status_note = note.clone();
+            }
             Kind::Trash { ids } => {
                 self.decisions.retain(|d| !ids.contains(&d.id));
                 self.todos.retain(|t| !ids.contains(&t.id));
@@ -310,6 +418,32 @@ impl State {
     // Callers have already validated that the id exists.
     fn decision_mut(&mut self, id: &str) -> &mut Decision {
         self.decisions.iter_mut().find(|d| d.id == id).unwrap()
+    }
+
+    fn flow_mut(&mut self, id: &str) -> &mut Flow {
+        self.flows.iter_mut().find(|f| f.id == id).unwrap()
+    }
+
+    /// `id` and its ancestors.
+    pub fn flow_path(&self, id: &str) -> Vec<&Flow> {
+        let mut path = Vec::new();
+        let mut cur = self.flow(id);
+        while let Some(f) = cur {
+            path.push(f);
+            cur = f.parent.as_deref().and_then(|p| self.flow(p));
+        }
+        path
+    }
+
+    /// The active nodes form one path from a root: the work in progress,
+    /// down to what is being done right now. A node becoming active under
+    /// `at` parks the active nodes off that path: the session moved on.
+    fn park_off_path(&mut self, at: Option<&str>) {
+        let keep: Vec<String> = at.map(|a| self.flow_path(a).iter().map(|f| f.id.clone()).collect()).unwrap_or_default();
+        for f in self.flows.iter_mut().filter(|f| f.status == FlowStatus::Active && !keep.contains(&f.id)) {
+            f.status = FlowStatus::Parked;
+            f.status_note = None;
+        }
     }
 
     fn todo_mut(&mut self, id: &str) -> &mut Todo {
