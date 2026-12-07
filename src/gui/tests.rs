@@ -15,6 +15,8 @@ struct Harness {
     md: CommonMarkCache,
     log: Log,
     vim: bool,
+    /// The window's size in points.
+    screen: egui::Vec2,
     /// The last text put on the clipboard.
     copied: Option<String>,
     /// For [`Harness::remote`]: the server the tab talks to.
@@ -37,7 +39,7 @@ impl Harness {
         agent(Kind::TodoAdd { id: "t1".into(), title: "Push repo".into(), context: None });
         let ctx = egui::Context::default();
         let tab = Tab::open(log.path().to_owned(), super::input::wake(&ctx));
-        let mut h = Harness { ctx, tab, md: CommonMarkCache::default(), log, vim: true, copied: None, _server: None, _dir: dir };
+        let mut h = Harness { ctx, tab, md: CommonMarkCache::default(), log, vim: true, screen: vec2(700.0, 900.0), copied: None, _server: None, _dir: dir };
         h.frame(vec![]);
         h.frame(vec![]);
         h
@@ -78,7 +80,7 @@ impl Harness {
 
     fn frame(&mut self, events: Vec<Event>) {
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 900.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)),
             events,
             ..Default::default()
         };
@@ -918,5 +920,26 @@ fn flow_window_glyphs() {
     let _ = h.ctx.run_ui(RawInput::default(), |_| {});
     for g in ["›", "●", "…", "→"] {
         assert!(h.ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::proportional(14.0), g)), "no glyph for {g}");
+    }
+}
+
+#[test]
+fn flow_panel_fits_the_screen_side_by_side_and_stacked() {
+    // A wide window lays the tree and details side by side; neither layout
+    // may grow the panel past its size (it once grew past the real screen
+    // and the window went blank).
+    for screen in [vec2(1400.0, 950.0), vec2(700.0, 900.0), vec2(2400.0, 1400.0)] {
+        let mut h = harness_with_flow();
+        h.screen = screen;
+        h.type_keys("f");
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let panel = h.ctx.memory(|m| m.area_rect(egui::Id::new("flow"))).expect("flow panel shown");
+        let shown = Rect::from_min_size(Pos2::ZERO, screen);
+        assert!(shown.contains_rect(panel), "{panel:?} leaves the {screen:?} screen");
+        // 85% of the screen (at most 1200 wide), plus the frame.
+        let max_w = (screen.x * 0.85).min(1200.0) + 40.0;
+        assert!(panel.width() <= max_w && panel.height() <= screen.y * 0.85 + 40.0, "{panel:?} grew on {screen:?}");
     }
 }

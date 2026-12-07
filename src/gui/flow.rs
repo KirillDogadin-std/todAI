@@ -47,8 +47,17 @@ pub fn overlay(ui: &mut Ui, tab: &mut Tab, md: &mut CommonMarkCache, actions: &m
                 });
             });
             ui.separator();
+            // A fixed body: the panel never grows past the screen, whatever
+            // the tree or the summary holds.
+            let (body, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            let in_rect = |ui: &mut Ui, r: egui::Rect, add: &mut dyn FnMut(&mut Ui)| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                    ui.set_clip_rect(r.intersect(ui.clip_rect()));
+                    add(ui)
+                });
+            };
             if rows.is_empty() {
-                ui.allocate_ui(vec2(width, height), |ui| {
+                in_rect(ui, body, &mut |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.weak(
                             "No flow yet. The agent adds a node (todai flow add) each time you choose \
@@ -90,18 +99,19 @@ pub fn overlay(ui: &mut Ui, tab: &mut Tab, md: &mut CommonMarkCache, actions: &m
                     },
                 );
             };
-            if side_by_side {
-                ui.horizontal_top(|ui| {
-                    let tree_w = (width * 0.45).max(260.0);
-                    ui.allocate_ui(vec2(tree_w, height), |ui| tree(ui, height));
-                    ui.separator();
-                    ui.allocate_ui(vec2(ui.available_width(), height), |ui| details(ui, height));
-                });
+            const GAP: f32 = 12.0;
+            let line = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
+            let (tree_r, detail_r) = if side_by_side {
+                let x = body.left() + (width * 0.45).max(260.0);
+                ui.painter().vline(x + GAP / 2.0, body.y_range(), line);
+                (body.with_max_x(x), body.with_min_x(x + GAP))
             } else {
-                tree(ui, height * 0.5);
-                ui.separator();
-                details(ui, height * 0.5);
-            }
+                let y = body.top() + height * 0.5;
+                ui.painter().hline(body.x_range(), y + GAP / 2.0, line);
+                (body.with_max_y(y), body.with_min_y(y + GAP))
+            };
+            in_rect(ui, tree_r, &mut |ui| tree(ui, tree_r.height()));
+            in_rect(ui, detail_r, &mut |ui| details(ui, detail_r.height()));
             ui.separator();
             ui.weak(
                 "j k move · h l fold, parent, child · Enter fold · 1-9 open link · \
