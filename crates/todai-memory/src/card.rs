@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_GIST: usize = 120;
 pub const MAX_KEYS: usize = 5;
+/// Keys a card may reach as wordings that missed it are added later
+/// (`Memory::add_keys`); more than this means it should be split or merged.
+pub const MAX_KEYS_TOTAL: usize = 10;
 pub const MAX_KEY_CHARS: usize = 40;
 pub const MAX_KEY_WORDS: usize = 5;
 
@@ -97,20 +100,7 @@ impl CardDraft {
         if self.why.is_empty() {
             problems.push("why is empty".to_owned());
         }
-        let mut keys: Vec<String> = Vec::new();
-        for raw in &self.keys {
-            let k = normalize_key(raw);
-            if k.is_empty() {
-                continue;
-            }
-            let words = k.split(' ').count();
-            if words > MAX_KEY_WORDS || k.chars().count() > MAX_KEY_CHARS {
-                problems.push(format!("key {k:?} is too long: at most {MAX_KEY_WORDS} words and {MAX_KEY_CHARS} characters"));
-            }
-            if !keys.contains(&k) {
-                keys.push(k);
-            }
-        }
+        let keys = check_keys(&self.keys, &mut problems);
         if keys.is_empty() {
             problems.push("no keys: give 1-5 short phrases it should be found by".to_owned());
         } else if keys.len() > MAX_KEYS {
@@ -122,6 +112,25 @@ impl CardDraft {
         }
         Ok(self)
     }
+}
+
+/// Normalised, deduplicated keys; a too-long key is reported in `problems`.
+pub(crate) fn check_keys(raw: &[String], problems: &mut Vec<String>) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for raw in raw {
+        let k = normalize_key(raw);
+        if k.is_empty() {
+            continue;
+        }
+        let words = k.split(' ').count();
+        if words > MAX_KEY_WORDS || k.chars().count() > MAX_KEY_CHARS {
+            problems.push(format!("key {k:?} is too long: at most {MAX_KEY_WORDS} words and {MAX_KEY_CHARS} characters"));
+        }
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    keys
 }
 
 /// Lowercase, single spaces, no punctuation at either end:
@@ -187,11 +196,7 @@ pub(crate) fn index(conn: &Connection, id: &str, c: &Created, seq: i64) -> Resul
         "INSERT INTO card (id, class, status, gist, created) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![id, c.class.as_str(), c.status.as_str(), c.draft.gist, seq],
     )?;
-    for k in &c.draft.keys {
-        conn.execute("INSERT OR IGNORE INTO key (phrase) VALUES (?1)", [k])?;
-        conn.execute("INSERT INTO tagged (key, card) SELECT id, ?2 FROM key WHERE phrase = ?1", params![k, id])?;
-    }
-    Ok(())
+    tag(conn, id, &c.draft.keys)
 }
 
 pub(crate) fn from_created(id: String, c: Created, e: &crate::Event) -> Card {
@@ -224,6 +229,7 @@ fn load(conn: &Connection, id: &str) -> Result<Card> {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     let mut created: Created = serde_json::from_str(&payload)?;
+    created.draft.keys.extend(added_keys(conn, id)?);
     created.status = match status.as_str() {
         "proposed" => Status::Proposed,
         _ => Status::Active,
@@ -238,6 +244,33 @@ fn load(conn: &Connection, id: &str) -> Result<Card> {
         source: source.map(|s| serde_json::from_str(&s)).transpose()?,
     };
     Ok(from_created(id.to_owned(), created, &event))
+}
+
+/// Keys added after creation (`keyed` events), oldest first.
+fn added_keys(conn: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT payload FROM event WHERE card = ?1 AND kind = 'keyed' ORDER BY seq")?;
+    let payloads: Vec<String> = stmt.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut keys = Vec::new();
+    for p in payloads {
+        let k: Keyed = serde_json::from_str(&p)?;
+        keys.extend(k.keys);
+    }
+    Ok(keys)
+}
+
+/// Payload of a `keyed` event: keys added to an existing card.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Keyed {
+    pub keys: Vec<String>,
+}
+
+/// Tags `id` with `keys`, creating the ones not in the vocabulary yet.
+pub(crate) fn tag(conn: &Connection, id: &str, keys: &[String]) -> Result<()> {
+    for k in keys {
+        conn.execute("INSERT OR IGNORE INTO key (phrase) VALUES (?1)", [k])?;
+        conn.execute("INSERT OR IGNORE INTO tagged (key, card) SELECT id, ?2 FROM key WHERE phrase = ?1", params![k, id])?;
+    }
+    Ok(())
 }
 
 pub(crate) fn get(conn: &Connection, id: &str) -> Result<Option<Card>> {

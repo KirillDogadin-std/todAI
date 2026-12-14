@@ -25,7 +25,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-pub use card::{Card, CardDraft, Class, MAX_GIST, MAX_KEYS, Status, normalize_key};
+pub use card::{Card, CardDraft, Class, MAX_GIST, MAX_KEYS, MAX_KEYS_TOTAL, Status, normalize_key};
 pub use recall::{Hit, Snap};
 
 /// How long a writer waits for another connection's transaction to finish
@@ -174,6 +174,59 @@ impl Memory {
         Ok((self.create(draft, actor, source)?, snaps))
     }
 
+    /// Adds keys to an existing card (a `keyed` event), fitted to the
+    /// vocabulary as in [`remember`](Self::remember). Typically a wording
+    /// that missed the card, so the next search finds it at once. Returns
+    /// the card and the keys actually added (keys it already has are
+    /// skipped).
+    pub fn add_keys(
+        &mut self,
+        id: &str,
+        keys: &[String],
+        actor: Actor,
+        source: Option<Source>,
+        e: &dyn embed::Embedder,
+        new_keys: &[String],
+    ) -> Result<(Card, Vec<String>, Vec<Snap>)> {
+        let Some(card) = self.card(id)? else { bail!("no card {id}") };
+        let mut problems = Vec::new();
+        let keys = card::check_keys(keys, &mut problems);
+        if keys.is_empty() {
+            problems.push("no keys given".to_owned());
+        }
+        if !problems.is_empty() {
+            bail!("can't add these keys:\n- {}", problems.join("\n- "));
+        }
+        let (keys, snaps) = recall::snap_keys(&mut self.conn, keys, e, new_keys)?;
+        let added: Vec<String> = keys.into_iter().filter(|k| !card.keys.contains(k)).collect();
+        if added.is_empty() {
+            return Ok((card, added, snaps));
+        }
+        if card.keys.len() + added.len() > MAX_KEYS_TOTAL {
+            bail!(
+                "{} has {} keys; {} more would pass {MAX_KEYS_TOTAL}: it covers too much, replace it with narrower cards",
+                card.id,
+                card.keys.len(),
+                added.len()
+            );
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        insert_event(
+            &tx,
+            NewEvent {
+                actor,
+                card: Some(card.id.clone()),
+                kind: "keyed".into(),
+                payload: serde_json::to_value(card::Keyed { keys: added.clone() })?,
+                source,
+            },
+        )?;
+        card::tag(&tx, &card.id, &added)?;
+        tx.commit()?;
+        let card = self.card(&card.id)?.context("card vanished")?;
+        Ok((card, added, snaps))
+    }
+
     /// Cards whose keys are near any of `phrases` (by `e`), best first:
     /// most phrases matched, then closest key, then axioms, then newest.
     pub fn recall(&mut self, phrases: &[String], e: &dyn embed::Embedder) -> Result<Vec<Hit>> {
@@ -189,6 +242,16 @@ impl Memory {
     /// keys matched, then axioms, then context, then one-offs, newest first.
     pub fn find(&self, keys: &[String]) -> Result<Vec<Card>> {
         card::find(&self.conn, keys)
+    }
+
+    /// Cards created from this board item (`--from`), oldest first.
+    pub fn cards_from(&self, board: &str, item: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT card FROM event WHERE kind = 'created' AND card IS NOT NULL
+             AND json_extract(source, '$.board') = ?1 AND json_extract(source, '$.item') = ?2 ORDER BY seq",
+        )?;
+        let ids = stmt.query_map(params![board, item], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
     }
 
     /// The key vocabulary with how many cards use each, most used first.

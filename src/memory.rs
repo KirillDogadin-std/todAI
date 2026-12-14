@@ -40,6 +40,21 @@ pub enum Cmd {
         #[arg(long = "new-key", value_delimiter = ',')]
         new_keys: Vec<String>,
     },
+    /// [agent] Add keys to a card: typically the wording that missed it,
+    /// when a later wording found it, so the next search finds it at once.
+    Key {
+        /// The card (a unique prefix works).
+        id: String,
+        /// Phrases to add (each its own argument, or comma separated).
+        #[arg(required = true, value_delimiter = ',')]
+        keys: Vec<String>,
+        /// Record it as the operator's.
+        #[arg(long)]
+        operator: bool,
+        /// Keep this key even though it is close to an existing one.
+        #[arg(long = "new-key", value_delimiter = ',')]
+        new_keys: Vec<String>,
+    },
     /// Print a card in full. A unique prefix of the id works.
     Show {
         id: String,
@@ -53,6 +68,14 @@ pub enum Cmd {
         phrases: Vec<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// Score recall against test questions (default
+    /// `.agents/todai/memory-eval.md`): found at the first wording, within 3.
+    Eval {
+        file: Option<PathBuf>,
+        /// A wording finds the card when it is among this many hits.
+        #[arg(long, default_value_t = 3)]
+        top: usize,
     },
     /// Every key in use, with how many cards have it.
     Keys {
@@ -82,6 +105,18 @@ pub fn run(cmd: Cmd) -> Result<()> {
                 eprintln!("{}: proposed; an axiom holds once the operator confirms it", card.id);
             }
         }
+        Cmd::Key { id, keys, operator, new_keys } => {
+            let actor = if operator { Actor::Operator } else { Actor::Agent };
+            let (card, added, snaps) = memory.add_keys(&id, &keys, actor, None, embed::default(), &new_keys)?;
+            for s in &snaps {
+                eprintln!("key {:?} is the existing {:?} ({:.2}): used that", s.from, s.to, s.similarity);
+            }
+            if added.is_empty() {
+                println!("{}: already has these keys ({})", card.id, card.keys.join(", "));
+            } else {
+                println!("{}: added {} (keys now: {})", card.id, added.join(", "), card.keys.join(", "));
+            }
+        }
         Cmd::Show { id, json } => {
             let Some(card) = memory.card(&id)? else { bail!("no card {id}") };
             if json {
@@ -107,6 +142,13 @@ pub fn run(cmd: Cmd) -> Result<()> {
                     .collect();
                 println!("{}", blocks.join("\n\n"));
             }
+        }
+        Cmd::Eval { file, top } => {
+            let file = file.unwrap_or_else(|| root.join(".agents/todai/memory-eval.md"));
+            let md = std::fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?;
+            let qs = crate::memory_eval::parse(&md)?;
+            let out = crate::memory_eval::run(&mut memory, &qs, top)?;
+            print!("{}", crate::memory_eval::report(&out, top));
         }
         Cmd::Keys { json } => {
             let keys = memory.keys()?;

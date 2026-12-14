@@ -376,3 +376,47 @@ fn swapping_the_embedder_needs_no_migration() {
     };
     assert_eq!(models, vec!["potion-base-8M/int8/1", "toy/1"]);
 }
+
+#[test]
+fn a_missed_wording_becomes_a_key_and_then_finds_the_card() {
+    let (_d, mut m) = mem();
+    let card = m.create(draft(Class::Context, "web: archive, no delete", &["board deletion"]), Actor::Operator, None).unwrap();
+    assert_eq!(m.recall(&["phone".into()], e()).unwrap(), vec![], "the miss");
+
+    let prefix = &card.id[..5];
+    let (c, added, _) = m.add_keys(prefix, &["Phone!".into(), "board deletion".into()], Actor::Agent, None, e(), &[]).unwrap();
+    assert_eq!(added, vec!["phone"], "normalised; a key it has is skipped");
+    assert_eq!(c.keys, vec!["board deletion", "phone"]);
+    assert_eq!(m.card(&card.id).unwrap().unwrap().keys, c.keys, "read back from the events");
+
+    let hits = m.recall(&["phone".into()], e()).unwrap();
+    assert_eq!(hits.iter().map(|h| &h.card.id).collect::<Vec<_>>(), vec![&card.id]);
+    assert_eq!(m.keys().unwrap().iter().find(|(k, _)| k == "phone").map(|k| k.1), Some(1));
+    assert_eq!(m.events(0).unwrap().iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), vec!["created", "keyed"]);
+
+    // Nothing new: no event.
+    let (_, added, _) = m.add_keys(&card.id, &["phone".into()], Actor::Agent, None, e(), &[]).unwrap();
+    assert!(added.is_empty());
+    assert_eq!(m.last_seq().unwrap(), 2);
+}
+
+#[test]
+fn added_keys_are_fitted_and_capped() {
+    let (_d, mut m) = mem();
+    let a = m.create(draft(Class::Context, "a", &["memory usage"]), Actor::Agent, None).unwrap();
+    let b = m.create(draft(Class::Context, "b", &["font rendering"]), Actor::Agent, None).unwrap();
+
+    // Snaps onto the vocabulary and refuses near synonyms, as `remember` does.
+    let (c, added, snaps) = m.add_keys(&b.id, &["memory usages".into()], Actor::Agent, None, e(), &[]).unwrap();
+    assert_eq!((added, snaps.len()), (vec!["memory usage".to_owned()], 1));
+    assert_eq!(c.keys, vec!["font rendering", "memory usage"]);
+    let err = format!("{:#}", m.add_keys(&b.id, &["ram usage".into()], Actor::Agent, None, e(), &[]).unwrap_err());
+    assert!(err.contains("--new-key \"ram usage\""), "{err}");
+
+    assert!(m.add_keys("mffff", &["x".into()], Actor::Agent, None, e(), &[]).is_err(), "no such card");
+    assert!(m.add_keys(&a.id, &[" ".into()], Actor::Agent, None, e(), &[]).is_err(), "no keys");
+
+    let many: Vec<String> = (0..MAX_KEYS_TOTAL).map(|i| format!("zz{i}")).collect();
+    let err = format!("{:#}", m.add_keys(&a.id, &many, Actor::Agent, None, e(), &many).unwrap_err());
+    assert!(err.contains("replace it with narrower cards"), "{err}");
+}

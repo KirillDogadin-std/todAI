@@ -128,12 +128,24 @@ pub(crate) fn snap(
     e: &dyn Embedder,
     confirmed: &[String],
 ) -> Result<(CardDraft, Vec<Snap>)> {
+    let (keys, snaps) = snap_keys(conn, std::mem::take(&mut draft.keys), e, confirmed)?;
+    draft.keys = keys;
+    Ok((draft, snaps))
+}
+
+/// [`snap`] for bare keys (already normalised).
+pub(crate) fn snap_keys(
+    conn: &mut Connection,
+    new: Vec<String>,
+    e: &dyn Embedder,
+    confirmed: &[String],
+) -> Result<(Vec<String>, Vec<Snap>)> {
     let confirmed: Vec<String> = confirmed.iter().map(|k| normalize_key(k)).collect();
     let existing = vectors(conn, e)?;
     let mut keys = Vec::new();
     let mut snaps = Vec::new();
     let mut problems = Vec::new();
-    for key in std::mem::take(&mut draft.keys) {
+    for key in new {
         let near = near(&key, &existing, e, e.ask());
         let chosen = match near.first() {
             Some((k, _)) if *k == key => key.clone(),
@@ -158,8 +170,7 @@ pub(crate) fn snap(
     if !problems.is_empty() {
         bail!("keys need a decision:\n- {}", problems.join("\n- "));
     }
-    draft.keys = keys;
-    Ok((draft, snaps))
+    Ok((keys, snaps))
 }
 
 fn to_blob(v: &[f32]) -> Vec<u8> {
