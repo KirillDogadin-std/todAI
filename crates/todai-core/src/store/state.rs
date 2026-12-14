@@ -196,6 +196,12 @@ impl State {
             || self.todo(id).is_some_and(|t| t.done.is_some())
     }
 
+    /// Any item or elaboration can be selected (to fold it, or trash it
+    /// when [`can_trash`](Self::can_trash) allows).
+    pub fn can_mark(&self, id: &str) -> bool {
+        self.decision(id).is_some() || self.todo(id).is_some() || self.elab(id).is_some()
+    }
+
     /// Finished items and any elaboration can be trashed. Trashing an
     /// unanswered elaboration cancels it.
     pub fn can_trash(&self, id: &str) -> bool {

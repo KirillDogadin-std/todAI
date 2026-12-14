@@ -37,6 +37,7 @@ impl Board<'_> {
         ScrollArea::vertical().id_salt("left").auto_shrink(false).show(ui, |ui| {
             let count = (pending.len() + todos.len()).to_string();
             self.section(ui, Section::Pending, "Pending", &count, |b, ui| {
+                b.nav.mark_groups.push(pending.iter().map(|d| d.id.clone()).chain(todos.iter().map(|t| t.id.clone())).collect());
                 subheading(ui, "Decisions");
                 if pending.is_empty() {
                     ui.weak("Nothing to decide.");
@@ -59,7 +60,7 @@ impl Board<'_> {
                 self.section(ui, Section::Elabs, "Elaborations", &count, |b, ui| b.elaborations(ui, false));
             }
 
-            self.nav.marked.retain(|id| state.can_trash(id));
+            self.nav.marked.retain(|id| state.can_mark(id));
             let count = (made.len() + done.len()).to_string();
             self.section(ui, Section::Done, "Done", &count, |b, ui| {
                 if !made.is_empty() || !done.is_empty() {
@@ -89,7 +90,7 @@ impl Board<'_> {
     /// thread, its turns oldest first like a discussion.
     pub fn elaborations(&mut self, ui: &mut Ui, right: bool) {
         let state = self.state;
-        self.nav.marked.retain(|id| state.can_trash(id));
+        self.nav.marked.retain(|id| state.can_mark(id));
         if state.elabs.is_empty() {
             ui.weak("No elaborations requested.");
             return;
@@ -168,7 +169,7 @@ impl Board<'_> {
         let focus = Focus::Item(d.id.clone());
         self.nav.left.push(focus.clone());
         self.card(ui, &focus, |b, ui| {
-            let selected = b.item_header(ui, &d.id, &focus);
+            let Some(selected) = b.item_header(ui, &d.id, &focus) else { return };
             if !d.options.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     let draft = b.drafts.entry(d.id.clone()).or_default();
@@ -202,7 +203,7 @@ impl Board<'_> {
         let focus = Focus::Item(t.id.clone());
         self.nav.left.push(focus.clone());
         self.card(ui, &focus, |b, ui| {
-            let selected = b.item_header(ui, &t.id, &focus);
+            let Some(selected) = b.item_header(ui, &t.id, &focus) else { return };
             ui.horizontal(|ui| {
                 let buttons_w = 225.0;
                 let note = b.drafts.entry(t.id.clone()).or_default();
@@ -244,7 +245,7 @@ impl Board<'_> {
         let focus = Focus::Item(d.id.clone());
         self.nav.left.push(focus.clone());
         self.card(ui, &focus, |b, ui| {
-            let selected = b.item_header(ui, &d.id, &focus);
+            let Some(selected) = b.item_header(ui, &d.id, &focus) else { return };
             match &d.status {
                 DecisionStatus::Resolved { text, .. } => {
                     ui.horizontal(|ui| {
@@ -270,7 +271,7 @@ impl Board<'_> {
         let focus = Focus::Item(t.id.clone());
         self.nav.left.push(focus.clone());
         self.card(ui, &focus, |b, ui| {
-            let selected = b.item_header(ui, &t.id, &focus);
+            let Some(selected) = b.item_header(ui, &t.id, &focus) else { return };
             if let Some(Some(n)) = &t.done {
                 ui.add(Label::new(RichText::new(format!("note: {n}")).weak()).wrap());
             }
@@ -283,15 +284,27 @@ impl Board<'_> {
         });
     }
 
-    /// Item id plus its selectable text. Returns the mouse selection, if any.
-    fn item_header(&mut self, ui: &mut Ui, id: &str, focus: &Focus) -> Option<String> {
-        let markable = self.state.is_finished(id);
+    /// Checkbox, fold toggle, id and the item's selectable text. `None`
+    /// when the card is collapsed (only its title shows, and the card's
+    /// body is skipped); otherwise the mouse selection, if any.
+    fn item_header(&mut self, ui: &mut Ui, id: &str, focus: &Focus) -> Option<Option<String>> {
+        let open = self.nav.item_is_open(id);
         ui.horizontal_top(|ui| {
-            if markable {
-                self.mark_checkbox(ui, id);
+            self.mark_checkbox(ui, id);
+            let (arrow, hint) = if open { ("-", "Collapse (o)") } else { ("+", "Expand (o)") };
+            if ui.add(Button::new(RichText::new(arrow).weak()).frame(false).small()).on_hover_text(hint).clicked() {
+                self.nav.item_open.insert(id.to_owned(), !open);
             }
             ui.label(RichText::new(id).monospace().weak());
-            self.item_text(ui, focus)
+            if open {
+                return Some(self.item_text(ui, focus));
+            }
+            let title = item_title(self.state, id);
+            let r = ui.add(Label::new(title).truncate().sense(Sense::click())).on_hover_text("Expand (o)");
+            if r.clicked() {
+                self.nav.item_open.insert(id.to_owned(), true);
+            }
+            None
         })
         .inner
     }

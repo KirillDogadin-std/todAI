@@ -448,11 +448,16 @@ fn d_without_marks_trashes_cursor_item_only_if_finished() {
     h.type_keys("d");
     assert_eq!(h.tab.confirm_trash.as_deref(), Some(&["t1".to_owned()][..]));
 
+    // A pending item can be selected (to fold it), but `d` never removes it.
     let mut h = Harness::new();
     h.move_to(item("d1")); // pending
     h.type_keys(" ");
+    assert_eq!(h.tab.nav.marked.iter().collect::<Vec<_>>(), ["d1"]);
     h.type_keys("d");
-    assert!(h.tab.nav.marked.is_empty() && h.tab.confirm_trash.is_none(), "pending items can't be marked");
+    assert!(h.tab.confirm_trash.is_none(), "pending items can't be removed");
+    h.tab.nav.marked.clear();
+    h.type_keys("d");
+    assert!(h.tab.confirm_trash.is_none());
 }
 
 /// d1 resolved with an answered elaboration r1 (old), plus an answered r2
@@ -518,7 +523,7 @@ fn shift_click_marks_a_range_within_one_group() {
     h.log.append(Actor::Operator, |_| Ok(Kind::DecisionResolve { id: "d2".into(), text: "x".into() })).unwrap();
     h.tab.reload_if_dirty_now();
     h.frame(vec![]); // Done order is now d1, d2, t1
-    assert_eq!(h.tab.nav.mark_groups[0], ["d1", "d2", "t1"]);
+    assert!(h.tab.nav.mark_groups.iter().any(|g| g == &["d1", "d2", "t1"]), "{:?}", h.tab.nav.mark_groups);
 
     h.tab.nav.click_mark("d1", false);
     h.tab.nav.click_mark("t1", true);
@@ -944,4 +949,58 @@ fn flow_panel_fits_the_screen_side_by_side_and_stacked() {
         let max_w = (screen.x * 0.85).min(1200.0) + 40.0;
         assert!(panel.width() <= max_w && panel.height() <= screen.y * 0.85 + 40.0, "{panel:?} grew on {screen:?}");
     }
+}
+
+#[test]
+fn item_cards_fold_with_o_and_z() {
+    let mut h = Harness::new();
+    h.move_to(item("d1"));
+    let text = |h: &Harness| super::input::text_rects::get(&h.ctx, &item("d1"));
+    assert!(text(&h).is_some(), "expanded by default");
+    h.type_keys("zc");
+    h.frame(vec![]);
+    assert!(!h.tab.nav.item_is_open("d1"));
+    assert!(text(&h).is_none(), "collapsed: only the title, no selectable text");
+    assert!(h.tab.nav.is_open(Section::Pending), "zc on an item folds the item, not its section");
+    h.type_keys("o");
+    h.frame(vec![]);
+    assert!(h.tab.nav.item_is_open("d1") && text(&h).is_some());
+    h.type_keys("za");
+    assert!(!h.tab.nav.item_is_open("d1"));
+    h.type_keys("v");
+    assert!(h.tab.nav.item_is_open("d1"), "visual mode unfolds: hidden text can't be selected");
+}
+
+#[test]
+fn selected_items_and_elaborations_expand_and_collapse_together() {
+    let mut h = harness_with_elabs(); // d1 resolved, d2 pending; r1 collapsed, r2 and r3 open
+    let open = |h: &Harness, id: &str| h.tab.nav.is_folded_open(&h.tab.state, id);
+    h.tab.nav.set_open(Section::Done, true);
+    h.frame(vec![]);
+    // In screen order (move_to only goes down): Pending, Elaborations, Done.
+    for f in [item("d2"), Focus::Elab("r2".into()), Focus::Elab("r1".into()), item("d1")] {
+        h.move_to(f);
+        h.type_keys(" ");
+    }
+    assert_eq!(h.tab.nav.marked.len(), 4, "pending items are selectable too");
+
+    h.type_keys("zM");
+    assert!(["d1", "d2", "r1", "r2"].iter().all(|id| !open(&h, id)), "all collapsed, r1 already was");
+    assert!(open(&h, "r3") && open(&h, "t1"), "unselected ones untouched");
+
+    h.tab.nav.item_open.insert("d2".into(), true); // one of them expanded by hand first
+    h.tab.nav.fold_marked(&h.tab.state, true); // the action bar's Expand
+    assert!(["d1", "d2", "r1", "r2"].iter().all(|id| open(&h, id)), "all expanded, d2 stays expanded");
+    h.tab.nav.fold_marked(&h.tab.state, true);
+    assert!(open(&h, "d2"), "expanding again changes nothing");
+
+    // Delete takes only what can go: d1 (finished) and the elaborations.
+    h.type_keys("d");
+    assert_eq!(h.tab.confirm_trash.as_deref(), Some(&["d1".to_owned(), "r1".to_owned(), "r2".to_owned()][..]));
+
+    // Nothing selected: zM folds everything.
+    h.tab.confirm_trash = None;
+    h.tab.nav.marked.clear();
+    h.type_keys("zM");
+    assert!(["d1", "d2", "t1", "r1", "r2", "r3"].iter().all(|id| !open(&h, id)));
 }

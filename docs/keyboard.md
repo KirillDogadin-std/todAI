@@ -24,16 +24,16 @@ The status bar shows the current state: `NORMAL`, `INSERT`, `VISUAL`,
 | `Enter` · `i` · `a` | answer the item (decision resolution or todo note); toggle a section; on an elaboration, jump to its item |
 | `1`–`9` | pick option N into the answer, then `Enter` submits |
 | `x` | todo done ↔ not done; reopen a resolved decision |
-| `space` | mark / unmark a finished item or an elaboration (multi-select) |
-| `d` | remove the marked items, or the one under the cursor, from the board (asks first); removing an unanswered elaboration cancels it |
+| `space` | select / unselect an item or an elaboration (multi-select) |
+| `d` | remove the selected finished items and elaborations, or the one under the cursor, from the board (asks first); pending items stay; removing an unanswered elaboration cancels it |
 | `Esc` | clear the selection |
-| `o` · `za` | on an elaboration thread: expand / collapse it (`zo` / `zc` too) |
-| `zR` · `zM` | expand / collapse all elaborations, or only the selected ones |
+| `o` · `za` | on an item or elaboration thread: expand / collapse it (`zo` / `zc` too); a collapsed item shows only its title |
+| `zR` · `zM` | expand / collapse the selected items and elaborations, or all of them when nothing is selected; ones already in that state stay |
 | `K` | zoom: open the item or elaboration thread under the cursor in the overlay |
 | `f` | flow: the session's activities as a tree (also `Ctrl+Shift+F` and **Flow** in the top bar) |
 | `e` | elaborate on the whole item; on a thread, follow up on its newest answer |
 | `v` · `V` | select text in the item (visual mode) / select all of it |
-| `za` · `space` | toggle the section (`zo` open, `zc` close) |
+| `za` · `space` | on a section header: toggle the section (`zo` open, `zc` close) |
 | `gt` · `gT` | next / previous tab |
 | `gb` | the board list (also `Ctrl+O`) |
 
@@ -155,13 +155,15 @@ waits on it and no agent wrote for 7 days. It owns the keyboard while open.
   thread. Selecting text in a thread (`v`) and pressing `Enter` follows up on
   the turn that holds it. Each thread is one card, oldest turn first.
 - Section headers toggle on click.
-- **Select** finished items or elaborations with their checkboxes (or
-  **Select all** in Done). Shift-click a checkbox to select everything
-  between it and the last one you clicked, within Done or within the
-  elaborations.
+- **Select** items or elaborations with their checkboxes (or **Select
+  all** in Done). Shift-click a checkbox to select everything between it
+  and the last one you clicked, within Pending, Done or the elaborations.
+- **Fold** an item card with its **-** / **+** toggle; a collapsed card
+  shows only its title (click it to expand).
 - While anything is selected, an **action bar** at the bottom offers
-  **🗑 Delete** (asks first), **Expand** / **Collapse** for the selected
-  elaborations, and **Deselect all**.
+  **Expand** / **Collapse** for everything selected (already expanded or
+  collapsed ones stay so), **🗑 Delete** (asks first; only finished items
+  and elaborations, pending ones stay), and **Deselect all**.
 - **Zoom** on an item card opens the item in the overlay, with **Prev** /
   **Next**, **Elaborate** and **×**.
 - **Elaborations** fold: **more** / **less**, or click a collapsed preview.

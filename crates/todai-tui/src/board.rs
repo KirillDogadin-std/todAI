@@ -108,7 +108,7 @@ impl Board<'_> {
             }
         }
 
-        self.nav.marked.retain(|id| state.can_trash(id));
+        self.nav.marked.retain(|id| state.can_mark(id));
         let count = (made.len() + done.len()).to_string();
         if self.section(&mut doc, width, Section::Done, "Done", &count) {
             self.nav.mark_groups.push(made.iter().map(|d| d.id.clone()).chain(done.iter().map(|t| t.id.clone())).collect());
@@ -140,7 +140,7 @@ impl Board<'_> {
 
     fn threads(&mut self, doc: &mut Doc, width: usize, right: bool) {
         let state = self.state;
-        self.nav.marked.retain(|id| state.can_trash(id));
+        self.nav.marked.retain(|id| state.can_mark(id));
         if state.elabs.is_empty() {
             note(doc, "No elaborations requested.");
             return;

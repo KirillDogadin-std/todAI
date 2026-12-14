@@ -48,16 +48,16 @@ const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("Enter  i  a", "answer item / toggle section / jump to elaborated item"),
             ("1-9", "pick option N, then Enter to submit"),
             ("x", "todo done / undone; reopen decision"),
-            ("space", "mark / unmark a finished item or elaboration (multi-select)"),
-            ("d", "remove marked items, or this one, from the board"),
-            ("o  za", "on an elaboration thread: expand / collapse it"),
-            ("zR  zM", "expand / collapse all elaborations (or the selected ones)"),
+            ("space", "select / unselect an item or elaboration (multi-select)"),
+            ("d", "remove the selected finished items, or this one, from the board"),
+            ("o  za", "on an item or elaboration: expand / collapse it (zo / zc)"),
+            ("zR  zM", "expand / collapse the selected items and elaborations (or all)"),
             ("K", "zoom: open the item or thread large"),
             ("f", "flow: the session's activities as a tree (Ctrl+Shift+F)"),
             ("Esc", "clear the selection"),
             ("e", "elaborate on the whole item; on a thread, follow up"),
             ("v  V", "select text / select all (visual)"),
-            ("za  space", "toggle section (zo / zc open / close)"),
+            ("za  space", "on a section header: toggle it (zo / zc open / close)"),
             ("gt  gT", "next / previous tab"),
             ("gb", "board list (also Ctrl+O)"),
         ],
@@ -1040,21 +1040,26 @@ fn action_bar(ui: &mut egui::Ui, tab: &mut Tab) {
     if n == 0 {
         return;
     }
-    let elabs = tab.nav.marked.iter().filter(|id| tab.state.elab(id).is_some()).count();
+    let trashable = tab.nav.trashable_marked(&tab.state);
     Panel::bottom("actions").show(ui, |ui| {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{n} selected")).strong());
             ui.separator();
-            if ui.button("🗑 Delete").on_hover_text("Remove from the board (d)").clicked() {
-                tab.confirm_trash = Some(tab.nav.marked.iter().cloned().collect());
+            if ui.button("Expand").on_hover_text("Expand the selected items and elaborations (zR)").clicked() {
+                tab.nav.fold_marked(&tab.state, true);
             }
-            let fold_hint = |what: &str| format!("{what} the selected elaborations (z{})", if what == "Expand" { 'R' } else { 'M' });
-            if ui.add_enabled(elabs > 0, egui::Button::new("Expand")).on_hover_text(fold_hint("Expand")).clicked() {
-                tab.nav.fold_elabs(&tab.state, true);
+            if ui.button("Collapse").on_hover_text("Collapse the selected items and elaborations (zM)").clicked() {
+                tab.nav.fold_marked(&tab.state, false);
             }
-            if ui.add_enabled(elabs > 0, egui::Button::new("Collapse")).on_hover_text(fold_hint("Collapse")).clicked() {
-                tab.nav.fold_elabs(&tab.state, false);
+            let label = if trashable.len() == n { "🗑 Delete".to_owned() } else { format!("🗑 Delete {}", trashable.len()) };
+            let hint = if trashable.len() == n {
+                "Remove from the board (d)"
+            } else {
+                "Remove the finished items and elaborations among the selected (d); pending items stay"
+            };
+            if ui.add_enabled(!trashable.is_empty(), egui::Button::new(label)).on_hover_text(hint).clicked() {
+                tab.confirm_trash = Some(trashable.clone());
             }
             if ui.button("Deselect all").on_hover_text("Clear the selection (Esc)").clicked() {
                 tab.nav.marked.clear();

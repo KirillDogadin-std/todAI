@@ -175,6 +175,9 @@ pub struct Nav {
     /// Elaborations the operator expanded or collapsed by hand; the rest
     /// follow `elab_auto_open`.
     pub elab_open: HashMap<String, bool>,
+    /// Item cards (decisions, todos) the operator collapsed; the rest are
+    /// expanded.
+    pub item_open: HashMap<String, bool>,
     /// Last item marked by itself; shift-click marks from here.
     mark_anchor: Option<String>,
     /// Markable ids per group (Done items, elaborations) in display order,
@@ -215,6 +218,7 @@ impl Default for Nav {
             mouse_selection: None,
             marked: BTreeSet::new(),
             elab_open: HashMap::new(),
+            item_open: HashMap::new(),
             mark_anchor: None,
             mark_groups: Vec::new(),
             range_target: None,
@@ -494,19 +498,20 @@ impl Nav {
                 ('g', 't') => out.tab_step = 1,
                 ('g', 'b') => out.open_boards = true,
                 ('g', 'T') => out.tab_step = -1,
-                // On an elaboration, z-commands fold the elaboration itself.
-                ('z', 'a' | 'o' | 'c') if matches!(self.cursor, Some(Focus::Elab(_))) => {
-                    let Some(Focus::Elab(rid)) = self.cursor.clone() else { unreachable!() };
+                // On an item or elaboration, z-commands fold it; on a
+                // section header, the section.
+                ('z', 'a' | 'o' | 'c') if matches!(self.cursor, Some(Focus::Item(_) | Focus::Elab(_))) => {
+                    let Some(Focus::Item(id) | Focus::Elab(id)) = self.cursor.clone() else { unreachable!() };
                     let open = match c {
                         'o' => true,
                         'c' => false,
-                        _ => !self.elab_is_open(state, &rid),
+                        _ => !self.is_folded_open(state, &id),
                     };
-                    self.elab_open.insert(rid, open);
+                    self.set_fold(state, &id, open);
                 }
-                // zR / zM: expand / collapse every elaboration, or only the
-                // selected ones when any are selected.
-                ('z', 'R' | 'M') => self.fold_elabs(state, c == 'R'),
+                // zR / zM: expand / collapse the selected items and
+                // elaborations, or all of them when nothing is selected.
+                ('z', 'R' | 'M') => self.fold_marked(state, c == 'R'),
                 ('z', 'a') => self.toggle_section_at_cursor(),
                 ('z', 'o') => self.section_at_cursor().into_iter().for_each(|s| self.set_open(s, true)),
                 ('z', 'c') => self.section_at_cursor().into_iter().for_each(|s| self.set_open(s, false)),
@@ -526,18 +531,20 @@ impl Nav {
             'i' | 'a' => self.activate(state),
             ' ' => match self.cursor.clone() {
                 Some(Focus::Section(_)) => self.toggle_section_at_cursor(),
-                Some(Focus::Item(id) | Focus::Elab(id)) if state.can_trash(&id) => self.toggle_mark(&id),
+                Some(Focus::Item(id) | Focus::Elab(id)) if state.can_mark(&id) => self.toggle_mark(&id),
                 _ => {}
             },
             'o' => {
-                if let Some(Focus::Elab(rid)) = self.cursor.clone() {
-                    let open = !self.elab_is_open(state, &rid);
-                    self.elab_open.insert(rid, open);
+                if let Some(Focus::Item(id) | Focus::Elab(id)) = self.cursor.clone() {
+                    let open = !self.is_folded_open(state, &id);
+                    self.set_fold(state, &id, open);
                 }
             }
             'd' => {
+                // Only finished items and elaborations can go; pending ones
+                // in the selection stay (they were selected to fold).
                 let ids: Vec<String> = match &self.cursor {
-                    _ if !self.marked.is_empty() => self.marked.iter().cloned().collect(),
+                    _ if !self.marked.is_empty() => self.trashable_marked(state),
                     Some(Focus::Item(id) | Focus::Elab(id)) if state.can_trash(id) => vec![id.clone()],
                     _ => Vec::new(),
                 };
@@ -645,8 +652,11 @@ impl Nav {
 
     fn start_visual(&mut self, state: &State, all: bool) {
         let Some(f) = self.cursor.clone() else { return };
-        if let Focus::Elab(rid) = &f {
-            self.elab_open.insert(rid.clone(), true); // can't select hidden text
+        match &f {
+            // Can't select hidden text.
+            Focus::Elab(rid) => _ = self.elab_open.insert(rid.clone(), true),
+            Focus::Item(id) => _ = self.item_open.insert(id.clone(), true),
+            _ => {}
         }
         let text: Vec<char> = item_text(state, &f).chars().collect();
         if text.is_empty() {
@@ -797,14 +807,42 @@ impl Nav {
         self.mark_anchor = Some(id.to_owned());
     }
 
-    /// Expands or collapses the selected elaborations, or all of them if none
-    /// are selected.
-    pub fn fold_elabs(&mut self, state: &State, open: bool) {
-        let selected: Vec<String> = self.marked.iter().filter(|id| state.elab(id).is_some()).cloned().collect();
-        let rids = if selected.is_empty() { state.threads().into_iter().map(|t| t[0].rid.clone()).collect() } else { selected };
-        for rid in rids {
-            self.elab_open.insert(rid, open);
+    pub fn item_is_open(&self, id: &str) -> bool {
+        self.item_open.get(id).copied().unwrap_or(true)
+    }
+
+    /// Whether an item card or elaboration thread is expanded.
+    pub fn is_folded_open(&self, state: &State, id: &str) -> bool {
+        if state.elab(id).is_some() { self.elab_is_open(state, id) } else { self.item_is_open(id) }
+    }
+
+    /// Expands or collapses one item card or elaboration thread.
+    pub fn set_fold(&mut self, state: &State, id: &str, open: bool) {
+        if state.elab(id).is_some() {
+            self.elab_open.insert(id.to_owned(), open);
+        } else if state.can_mark(id) {
+            self.item_open.insert(id.to_owned(), open);
         }
+    }
+
+    /// Expands or collapses the selected items and elaborations, or all of
+    /// them if nothing is selected. Setting, not toggling: what is already
+    /// in that state stays.
+    pub fn fold_marked(&mut self, state: &State, open: bool) {
+        let ids: Vec<String> = if self.marked.is_empty() {
+            let items = state.decisions.iter().map(|d| d.id.clone()).chain(state.todos.iter().map(|t| t.id.clone()));
+            items.chain(state.threads().into_iter().map(|t| t[0].rid.clone())).collect()
+        } else {
+            self.marked.iter().cloned().collect()
+        };
+        for id in ids {
+            self.set_fold(state, &id, open);
+        }
+    }
+
+    /// The selected ids that can be removed from the board.
+    pub fn trashable_marked(&self, state: &State) -> Vec<String> {
+        self.marked.iter().filter(|id| state.can_trash(id)).cloned().collect()
     }
 
     /// A checkbox click: toggles one item, or with shift marks everything
