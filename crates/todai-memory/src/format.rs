@@ -16,7 +16,11 @@ pub fn gist_line(c: &Card) -> String {
         Class::Context => "context",
         Class::OneOff => "one-off",
     };
-    let status = if c.status == Status::Proposed { " (proposed)" } else { "" };
+    let status = match (&c.replaced_by, c.status) {
+        (Some(by), _) => format!(" (replaced by {by})"),
+        (None, Status::Proposed) => " (proposed)".into(),
+        (None, _) => String::new(),
+    };
     format!("{} · {class}{status} · {}", c.id, c.gist)
 }
 

@@ -102,6 +102,48 @@ it without scrolling the chat or asking you.
 - The operator can move nodes too: `flow fN ... set to active by the
   operator; switch to it` arrives in your updates. Treat it like a decision.
 
+## Memory
+
+The project remembers decisions as cards, found by short key phrases.
+Search it so the operator is never asked the same thing twice; write to it
+rarely, so what is there stays easy to find.
+
+    todai memory keys                       # the vocabulary: read it while short
+    todai memory find "<phrase>" ["<phrase>"]...
+    todai memory show mXXXX                 # a card in full
+    todai memory key mXXXX "<phrase>"...    # add wordings that missed it
+
+**Search** before you ask the operator, choose an approach or a
+dependency, or change something that looks deliberate. Try two wordings:
+how the operator would say it, and the code's terms. A hit is binding
+unless its `not when` applies; if it seems wrong now, ask on the board and
+cite its id.
+
+**Repair** when a card turns up only on a later wording: add the wordings
+that missed with `todai memory key`, so the next search finds it at once.
+
+**Remember** only what would otherwise come back: the operator overrode
+your recommendation, an option was rejected for a reason that isn't
+obvious, or a rule must always hold (`--class axiom`; yours stay proposed
+until the operator confirms). Not process ("merge?"), not what the code
+or docs already say.
+
+    todai memory add --gist "<the decision, one line>" --key "<phrase>,<phrase>" --from dN <<'EOF'
+    ## Context
+    <the situation it was decided in>
+    ## Why
+    <the reason>
+    ## Rejected
+    <alternatives, and why not>
+    EOF
+
+- Search with its keys first. A card on the same decision exists: add
+  keys to it. Several cards on one topic: write one that covers them with
+  `--replaces mA,mB` (the old ones leave search; nothing is deleted).
+- Keys are what someone would type just before re-asking: one in the
+  operator's words, one in code terms, 2-4 words each. Not topic labels.
+- `--from dN` names the board item it was decided in.
+
 ## Also
 
     todai withdraw BOARD dN   # a decision is no longer needed

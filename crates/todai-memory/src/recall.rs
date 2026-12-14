@@ -50,8 +50,13 @@ pub(crate) fn vectors(conn: &mut Connection, e: &dyn Embedder) -> Result<Vec<(St
         }
         tx.commit()?;
     }
-    let mut stmt =
-        conn.prepare("SELECT k.phrase, v.vec FROM key k JOIN key_vector v ON v.key = k.id AND v.model = ?1")?;
+    // Only keys of current cards: a key left behind by replaced cards would
+    // take a phrase's slot and lead nowhere.
+    let mut stmt = conn.prepare(
+        "SELECT k.phrase, v.vec FROM key k JOIN key_vector v ON v.key = k.id AND v.model = ?1
+         WHERE EXISTS (SELECT 1 FROM tagged t JOIN card c ON c.id = t.card
+                       WHERE t.key = k.id AND c.replaced_by IS NULL)",
+    )?;
     let rows = stmt.query_map([e.id()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)))?;
     let mut out = Vec::new();
     for row in rows {

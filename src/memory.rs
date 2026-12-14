@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use todai_memory::{Actor, CardDraft, Class, Memory, Source, embed, format};
+use todai_memory::{Actor, CardDraft, Class, Memory, SearchHit, Source, embed, format};
 
 use crate::agent;
 
@@ -39,6 +39,11 @@ pub enum Cmd {
         /// or comma separate). `add` names the close keys when it refuses.
         #[arg(long = "new-key", value_delimiter = ',')]
         new_keys: Vec<String>,
+        /// Cards this one replaces (comma separated): merge several cards on
+        /// one decision into this one. They drop out of search; nothing is
+        /// deleted.
+        #[arg(long, value_delimiter = ',')]
+        replaces: Vec<String>,
     },
     /// [agent] Add keys to a card: typically the wording that missed it,
     /// when a later wording found it, so the next search finds it at once.
@@ -89,18 +94,21 @@ pub fn run(cmd: Cmd) -> Result<()> {
     let path = todai_memory::path_for(&root).context("no state directory: set HOME or XDG_STATE_HOME")?;
     let mut memory = Memory::open(&path)?;
     match cmd {
-        Cmd::Add { gist, class, keys, from, operator, new_keys } => {
+        Cmd::Add { gist, class, keys, from, operator, new_keys, replaces } => {
             let mut draft = sections(&read_stdin()?)?;
             draft.class = Some(Class::parse(&class)?);
             draft.gist = gist;
             draft.keys = keys;
             let source = from.map(|f| source(&root, &f)).transpose()?;
             let actor = if operator { Actor::Operator } else { Actor::Agent };
-            let (card, snaps) = memory.remember(draft, actor, source, embed::default(), &new_keys)?;
+            let (card, snaps) = memory.remember(draft, actor, source, embed::default(), &new_keys, &replaces)?;
             for s in &snaps {
                 eprintln!("key {:?} is the existing {:?} ({:.2}): used that", s.from, s.to, s.similarity);
             }
             println!("{}", card.id);
+            if !replaces.is_empty() {
+                eprintln!("{}: replaces {}", card.id, replaces.join(", "));
+            }
             if card.status == todai_memory::Status::Proposed {
                 eprintln!("{}: proposed; an axiom holds once the operator confirms it", card.id);
             }
@@ -118,7 +126,11 @@ pub fn run(cmd: Cmd) -> Result<()> {
             }
         }
         Cmd::Show { id, json } => {
-            let Some(card) = memory.card(&id)? else { bail!("no card {id}") };
+            let card = memory.card(&id)?;
+            let hits: Vec<SearchHit> =
+                card.iter().map(|c| SearchHit { card: c.id.clone(), key: None, score: None }).collect();
+            log(&mut memory, "show", std::slice::from_ref(&id), &hits);
+            let Some(card) = card else { bail!("no card {id}") };
             if json {
                 println!("{}", serde_json::to_string_pretty(&card)?);
             } else {
@@ -127,6 +139,14 @@ pub fn run(cmd: Cmd) -> Result<()> {
         }
         Cmd::Find { phrases, json } => {
             let hits = memory.recall(&phrases, embed::default())?;
+            let logged: Vec<SearchHit> = hits
+                .iter()
+                .map(|h| {
+                    let best = h.via.iter().max_by(|a, b| a.2.total_cmp(&b.2));
+                    SearchHit { card: h.card.id.clone(), key: best.map(|v| v.1.clone()), score: best.map(|v| v.2) }
+                })
+                .collect();
+            log(&mut memory, "find", &phrases, &logged);
             if json {
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             } else if hits.is_empty() {
@@ -162,6 +182,22 @@ pub fn run(cmd: Cmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Records a search in the memory's log. A failure is reported but never
+/// fails the search: the answer matters more than the statistics.
+fn log(memory: &mut Memory, op: &str, phrases: &[String], hits: &[SearchHit]) {
+    let session = std::env::var("TODAI_SESSION").ok().filter(|s| !s.is_empty());
+    if let Err(e) = memory.log_search(op, phrases, hits, session.as_deref(), Some(&guide_version())) {
+        eprintln!("todai: could not log this search: {e:#}");
+    }
+}
+
+/// A short hash of the agent guide built into this binary, so the log can
+/// compare recall before and after a guide change.
+pub fn guide_version() -> String {
+    let h = agent::GUIDE.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    format!("{:08x}", h >> 32)
 }
 
 /// The repo the current directory is in, else the directory itself: the

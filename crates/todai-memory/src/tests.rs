@@ -314,22 +314,22 @@ fn new_keys_snap_ask_or_stay() {
     m.create(draft(Class::Context, "first", &["memory usage", "http server"]), Actor::Agent, None).unwrap();
 
     // A plural snaps onto the existing key.
-    let (c, snaps) = m.remember(draft(Class::Context, "g", &["Memory Usages"]), Actor::Agent, None, e(), &[]).unwrap();
+    let (c, snaps) = m.remember(draft(Class::Context, "g", &["Memory Usages"]), Actor::Agent, None, e(), &[], &[]).unwrap();
     assert_eq!(c.keys, vec!["memory usage"]);
     assert_eq!((snaps[0].from.as_str(), snaps[0].to.as_str()), ("memory usages", "memory usage"));
 
     // A possible synonym is refused, naming the near key...
-    let err = m.remember(draft(Class::Context, "g", &["ram usage", "web server"]), Actor::Agent, None, e(), &[]);
+    let err = m.remember(draft(Class::Context, "g", &["ram usage", "web server"]), Actor::Agent, None, e(), &[], &[]);
     let err = format!("{:#}", err.unwrap_err());
     assert!(err.contains("\"ram usage\" is close to \"memory usage\"") && err.contains("\"web server\""), "{err}");
     assert_eq!(m.keys().unwrap().len(), 2, "nothing written");
     // ...unless confirmed as new.
     let new = ["RAM usage".to_owned(), "web server".to_owned()];
-    let (c, _) = m.remember(draft(Class::Context, "g", &["ram usage", "web server"]), Actor::Agent, None, e(), &new).unwrap();
+    let (c, _) = m.remember(draft(Class::Context, "g", &["ram usage", "web server"]), Actor::Agent, None, e(), &new, &[]).unwrap();
     assert_eq!(c.keys, vec!["ram usage", "web server"]);
 
     // Unrelated keys are just new.
-    let (c, snaps) = m.remember(draft(Class::Context, "g", &["font rendering"]), Actor::Agent, None, e(), &[]).unwrap();
+    let (c, snaps) = m.remember(draft(Class::Context, "g", &["font rendering"]), Actor::Agent, None, e(), &[], &[]).unwrap();
     assert_eq!((c.keys, snaps), (vec!["font rendering".to_owned()], vec![]));
 }
 
@@ -419,4 +419,59 @@ fn added_keys_are_fitted_and_capped() {
     let many: Vec<String> = (0..MAX_KEYS_TOTAL).map(|i| format!("zz{i}")).collect();
     let err = format!("{:#}", m.add_keys(&a.id, &many, Actor::Agent, None, e(), &many).unwrap_err());
     assert!(err.contains("replace it with narrower cards"), "{err}");
+}
+
+#[test]
+fn searches_are_logged_apart_from_events() {
+    let (_d, mut m) = mem();
+    let hit = SearchHit { card: "m1234abcd".into(), key: Some("board deletion".into()), score: Some(0.7) };
+    m.log_search("find", &["phone delete".into(), "web delete".into()], &[], Some("s1"), Some("abcd")).unwrap();
+    m.log_search("find", &["deleting boards".into()], std::slice::from_ref(&hit), None, None).unwrap();
+    let log = m.searches(0).unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!((log[0].op.as_str(), log[0].hits.len(), log[0].session.as_deref()), ("find", 0, Some("s1")));
+    assert_eq!(log[1].hits, vec![hit]);
+    assert_eq!(m.searches(log[0].seq).unwrap().len(), 1);
+    assert_eq!(m.last_seq().unwrap(), 0, "the decision log is untouched");
+    assert!(m.log_search("grep", &[], &[], None, None).is_err(), "op is checked");
+}
+
+#[test]
+fn a_merged_card_replaces_the_old_ones() {
+    let (_d, mut m) = mem();
+    let src = |item: &str| Some(Source { board: Some("b".into()), item: Some(item.into()), session: None });
+    let a = m.create(draft(Class::Context, "flow: agent posts nodes", &["flow tree"]), Actor::Operator, src("d1")).unwrap();
+    let b = m.create(draft(Class::Context, "flow: overlay", &["flow tree", "flow overlay"]), Actor::Operator, src("d4")).unwrap();
+    let other = m.create(draft(Class::Context, "unrelated", &["release workflow"]), Actor::Operator, None).unwrap();
+
+    let merged = draft(Class::Context, "flow tree: agent posts nodes, shown as an overlay", &["flow tree", "who adds flow nodes"]);
+    let replaces = vec![a.id[..5].to_owned(), b.id.clone()];
+    let (c, _) = m.remember(merged, Actor::Operator, src("d1"), e(), &[], &replaces).unwrap();
+
+    // Search returns only the merged card; the old keys and cards are gone from it.
+    let hits = m.recall(&["flow tree".into(), "flow overlay".into()], e()).unwrap();
+    assert_eq!(hits.iter().map(|h| &h.card.id).collect::<Vec<_>>(), vec![&c.id]);
+    assert_eq!(m.find(&["flow tree".into()]).unwrap().len(), 1);
+    let keys: Vec<String> = m.keys().unwrap().into_iter().map(|(k, _)| k).collect();
+    assert!(!keys.contains(&"flow overlay".to_owned()) && keys.contains(&"who adds flow nodes".to_owned()), "{keys:?}");
+
+    // The old cards still read in full, pointing at the new one.
+    let old = m.card(&b.id).unwrap().unwrap();
+    assert_eq!((old.replaced_by.as_deref(), old.gist.as_str()), (Some(c.id.as_str()), "flow: overlay"));
+    assert!(format::gist_line(&old).contains(&format!("(replaced by {})", c.id)));
+
+    // The test questions follow replacements: d4's card is now the merged one.
+    assert_eq!(m.cards_from("b", "d4").unwrap(), vec![c.id.clone()]);
+    assert_eq!(m.cards_from("b", "d1").unwrap(), vec![c.id.clone()], "deduped");
+
+    // Replacing twice, or a missing card, is refused and writes nothing.
+    let seq = m.last_seq().unwrap();
+    for bad in [a.id.clone(), "mffff".into()] {
+        let d = draft(Class::Context, "again", &["flow tree"]);
+        assert!(m.create_replacing(d, Actor::Operator, None, &[bad]).is_err());
+    }
+    assert_eq!(m.last_seq().unwrap(), seq);
+    assert!(m.card(&other.id).unwrap().unwrap().replaced_by.is_none());
+    let kinds: Vec<String> = m.events(0).unwrap().into_iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, ["created", "created", "created", "created", "superseded", "superseded"]);
 }

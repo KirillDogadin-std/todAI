@@ -95,6 +95,32 @@ pub struct Event {
     pub source: Option<Source>,
 }
 
+/// One logged search: what was asked and what came back.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Search {
+    pub seq: i64,
+    /// Milliseconds since the Unix epoch.
+    pub ts: i64,
+    /// `find` (phrases → hits) or `show` (one id → that card).
+    pub op: String,
+    pub phrases: Vec<String>,
+    pub hits: Vec<SearchHit>,
+    /// Who searched, if the caller knows (an agent session id).
+    pub session: Option<String>,
+    /// The agent guide's version when it ran.
+    pub guide: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SearchHit {
+    pub card: String,
+    /// The key that led there and its similarity; none for `show`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
+}
+
 pub struct Memory {
     conn: Connection,
     path: PathBuf,
@@ -136,10 +162,35 @@ impl Memory {
     /// make it findable, in one transaction. An axiom an agent writes is
     /// stored as `proposed` until the operator confirms it.
     pub fn create(&mut self, draft: CardDraft, actor: Actor, source: Option<Source>) -> Result<Card> {
+        self.create_replacing(draft, actor, source, &[])
+    }
+
+    /// [`create`](Self::create), and the new card replaces the cards
+    /// `replaces` (ids or unique prefixes): a `superseded` event each, in
+    /// the same transaction. Replaced cards drop out of search; `show`
+    /// still prints them, pointing at the new one. This is how several
+    /// cards on one decision become one.
+    pub fn create_replacing(
+        &mut self,
+        draft: CardDraft,
+        actor: Actor,
+        source: Option<Source>,
+        replaces: &[String],
+    ) -> Result<Card> {
         let draft = draft.validate()?;
         let class = draft.class.unwrap_or(Class::Context);
         let status = if class == Class::Axiom && actor == Actor::Agent { Status::Proposed } else { Status::Active };
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut old = Vec::new();
+        for r in replaces {
+            let Some(c) = card::get(&tx, r)? else { bail!("--replaces {r}: no such card") };
+            if let Some(by) = &c.replaced_by {
+                bail!("--replaces {r}: {} was already replaced by {by}", c.id);
+            }
+            if !old.contains(&c.id) {
+                old.push(c.id);
+            }
+        }
         let id = card::new_id(&tx, &draft)?;
         let created = card::Created { class, status, draft };
         let event = insert_event(
@@ -153,6 +204,19 @@ impl Memory {
             },
         )?;
         card::index(&tx, &id, &created, event.seq)?;
+        for o in &old {
+            insert_event(
+                &tx,
+                NewEvent {
+                    actor,
+                    card: Some(o.clone()),
+                    kind: "superseded".into(),
+                    payload: serde_json::to_value(card::Superseded { by: id.clone() })?,
+                    source: None,
+                },
+            )?;
+            tx.execute("UPDATE card SET replaced_by = ?1 WHERE id = ?2", params![id, o])?;
+        }
         tx.commit()?;
         Ok(card::from_created(id, created, &event))
     }
@@ -168,10 +232,11 @@ impl Memory {
         source: Option<Source>,
         e: &dyn embed::Embedder,
         new_keys: &[String],
+        replaces: &[String],
     ) -> Result<(Card, Vec<Snap>)> {
         let draft = draft.validate()?;
         let (draft, snaps) = recall::snap(&mut self.conn, draft, e, new_keys)?;
-        Ok((self.create(draft, actor, source)?, snaps))
+        Ok((self.create_replacing(draft, actor, source, replaces)?, snaps))
     }
 
     /// Adds keys to an existing card (a `keyed` event), fitted to the
@@ -244,14 +309,80 @@ impl Memory {
         card::find(&self.conn, keys)
     }
 
-    /// Cards created from this board item (`--from`), oldest first.
+    /// Logs a search for later analysis (misses, wordings that needed a
+    /// second try, cards nobody finds). `hits` in the order shown.
+    pub fn log_search(
+        &mut self,
+        op: &str,
+        phrases: &[String],
+        hits: &[SearchHit],
+        session: Option<&str>,
+        guide: Option<&str>,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO search (ts, op, phrases, hits, session, guide) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![now_ms(), op, serde_json::to_string(phrases)?, serde_json::to_string(hits)?, session, guide],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Logged searches with `seq > after`, oldest first.
+    pub fn searches(&self, after: i64) -> Result<Vec<Search>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT seq, ts, op, phrases, hits, session, guide FROM search WHERE seq > ?1 ORDER BY seq")?;
+        let rows = stmt.query_map([after], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, ts, op, phrases, hits, session, guide) = row?;
+            out.push(Search {
+                seq,
+                ts,
+                op,
+                phrases: serde_json::from_str(&phrases)?,
+                hits: serde_json::from_str(&hits)?,
+                session,
+                guide,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The current cards for this board item (`--from`): each card created
+    /// from it, or the card that replaced it (following replacements).
     pub fn cards_from(&self, board: &str, item: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT card FROM event WHERE kind = 'created' AND card IS NOT NULL
              AND json_extract(source, '$.board') = ?1 AND json_extract(source, '$.item') = ?2 ORDER BY seq",
         )?;
-        let ids = stmt.query_map(params![board, item], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(ids)
+        let ids: Vec<String> = stmt.query_map(params![board, item], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let mut heads = Vec::new();
+        for mut id in ids {
+            // A replacement chain is short, and cycles can't form (a card
+            // only replaces older ones); the bound is a guard anyway.
+            for _ in 0..64 {
+                let next: Option<String> =
+                    self.conn.query_row("SELECT replaced_by FROM card WHERE id = ?1", [&id], |r| r.get(0))?;
+                match next {
+                    Some(n) => id = n,
+                    None => break,
+                }
+            }
+            if !heads.contains(&id) {
+                heads.push(id);
+            }
+        }
+        Ok(heads)
     }
 
     /// The key vocabulary with how many cards use each, most used first.

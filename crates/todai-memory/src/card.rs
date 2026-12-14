@@ -162,6 +162,16 @@ pub struct Card {
     pub created_by: crate::Actor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::Source>,
+    /// The card that replaced this one (`add --replaces`); search no longer
+    /// returns it, `show` still does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
+}
+
+/// Payload of a `superseded` event: the card that replaced this one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Superseded {
+    pub by: String,
 }
 
 /// Payload of a `created` event: everything needed to rebuild the card.
@@ -215,14 +225,18 @@ pub(crate) fn from_created(id: String, c: Created, e: &crate::Event) -> Card {
         created: e.ts,
         created_by: e.actor,
         source: e.source.clone(),
+        replaced_by: None,
     }
 }
 
 /// Reads a card from its `created` event: the event is the only copy of
 /// the reasoning; the `card` row only points at it.
 fn load(conn: &Connection, id: &str) -> Result<Card> {
-    let (status, seq): (String, i64) =
-        conn.query_row("SELECT status, created FROM card WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let (status, seq, replaced_by): (String, i64, Option<String>) = conn.query_row(
+        "SELECT status, created, replaced_by FROM card WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
     let (ts, actor, payload, source): (i64, String, String, Option<String>) = conn.query_row(
         "SELECT ts, actor, payload, source FROM event WHERE seq = ?1",
         [seq],
@@ -243,7 +257,9 @@ fn load(conn: &Connection, id: &str) -> Result<Card> {
         payload: serde_json::Value::Null,
         source: source.map(|s| serde_json::from_str(&s)).transpose()?,
     };
-    Ok(from_created(id.to_owned(), created, &event))
+    let mut card = from_created(id.to_owned(), created, &event);
+    card.replaced_by = replaced_by;
+    Ok(card)
 }
 
 /// Keys added after creation (`keyed` events), oldest first.
@@ -300,7 +316,7 @@ pub(crate) fn find(conn: &Connection, keys: &[String]) -> Result<Vec<Card>> {
     let marks = vec!["?"; keys.len()].join(", ");
     let sql = format!(
         "SELECT c.id FROM card c JOIN tagged t ON t.card = c.id JOIN key k ON k.id = t.key
-         WHERE k.phrase IN ({marks})
+         WHERE k.phrase IN ({marks}) AND c.replaced_by IS NULL
          GROUP BY c.id
          ORDER BY count(*) DESC,
                   CASE c.class WHEN 'axiom' THEN 0 WHEN 'context' THEN 1 ELSE 2 END,
@@ -314,8 +330,9 @@ pub(crate) fn find(conn: &Connection, keys: &[String]) -> Result<Vec<Card>> {
 
 pub(crate) fn keys(conn: &Connection) -> Result<Vec<(String, usize)>> {
     let mut stmt = conn.prepare(
-        "SELECT k.phrase, count(t.card) FROM key k LEFT JOIN tagged t ON t.key = k.id
-         GROUP BY k.id ORDER BY count(t.card) DESC, k.phrase",
+        "SELECT k.phrase, count(*) FROM key k JOIN tagged t ON t.key = k.id
+         JOIN card c ON c.id = t.card AND c.replaced_by IS NULL
+         GROUP BY k.id ORDER BY count(*) DESC, k.phrase",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

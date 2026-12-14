@@ -1,8 +1,8 @@
 # Decision memory
 
-*Early: cards, keys and finding them by similar wording work; links between
-cards, axiom confirmation and the agent protocol are still to come. Agents
-don't use it on their own yet: `todai guide` doesn't mention it.*
+*Early: cards, keys, finding them by similar wording, repairing keys and
+merging cards work, and `todai guide` tells agents how to use them. Links
+between cards and axiom confirmation are still to come.*
 
 Long projects pile up decisions, and the reasoning behind them sits in
 resolved board items that nobody reads again. Agents re-ask settled
@@ -82,6 +82,52 @@ before context before one-offs, then newest. Each card prints as a short block
 the phrase → key that found it. "No key near these phrases" is an answer
 too: nothing has been decided about this yet. `show` prints everything.
 `--json` on `show`, `find` and `keys` is for scripts.
+
+## Getting better with use
+
+The aim is **few cards, found in few tries**. Three things make that
+happen while the memory is used, without a separate cleanup:
+
+- **Repair a miss.** When a card turns up only on a later wording, the
+  wordings that missed become its keys, so the next search finds it at
+  once. A card stops at 10 keys; past that it covers too much.
+
+  ```sh
+  todai memory key m9f14 "phone delete" "remote board removal"
+  ```
+
+- **Merge cards on one decision.** A new card can replace older ones; they
+  leave search (and their keys leave the vocabulary unless a current card
+  has them), `show` still prints them with "replaced by". Nothing is
+  deleted.
+
+  ```sh
+  todai memory add --gist "..." --key "..." --replaces m0c8d,m91f8 <<'MD' ...
+  ```
+
+- **Measure.** Every `find` and `show` is logged in the same database
+  (`search` table: phrases, hits with key and similarity, `TODAI_SESSION`
+  if set, and the guide version), apart from the decision events. A
+  file of test questions scores recall:
+
+  ```sh
+  todai memory eval              # .agents/todai/memory-eval.md by default
+  ```
+
+  ```text
+  ## q1
+  expect: boards/d10
+  question: Can I delete boards from my phone in the web app?
+  try: delete board from phone
+  try: web app delete
+  ```
+
+  `expect` is the board item that decided it, so the question still holds
+  after its card is merged (the replacement counts). Each `try` is a
+  wording, in the order an agent would try it; the report says how many
+  questions were found at the first wording and within three (a wording
+  finds the card when it is in the top 3 hits). Add real misses as new
+  questions; never edit one to make it pass.
 
 ## How similar wording is found
 

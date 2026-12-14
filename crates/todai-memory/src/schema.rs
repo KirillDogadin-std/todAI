@@ -49,6 +49,23 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         vec   BLOB,
         PRIMARY KEY (key, model)
     ) WITHOUT ROWID;",
+    // 4: the search log, and which cards were replaced. The log holds every
+    // `find` and `show` run, to measure and repair recall; searches aren't
+    // reasoning, so they stay out of `event`. `phrases` and `hits` are
+    // JSON; `guide` is the agent guide's version, so a change to it can be
+    // measured.
+    "CREATE TABLE search (
+        seq     INTEGER PRIMARY KEY,
+        ts      INTEGER NOT NULL,
+        op      TEXT NOT NULL CHECK (op IN ('find', 'show')),
+        phrases TEXT NOT NULL CHECK (json_valid(phrases)),
+        hits    TEXT NOT NULL CHECK (json_valid(hits)),
+        session TEXT,
+        guide   TEXT
+    );
+    -- A card replaced by a merged one (a `superseded` event): derived,
+    -- like the rest of `card`; NULL while the card is current.
+    ALTER TABLE card ADD COLUMN replaced_by TEXT REFERENCES card (id);",
 ];
 
 /// The schema version this build writes.
