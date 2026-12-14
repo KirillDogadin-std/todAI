@@ -738,10 +738,11 @@ impl App {
                 }
             }
             Hit::Mark(id) => nav.click_mark(&id, shift),
-            Hit::Fold(rid) => {
-                let open = nav.elab_is_open(&o.tab.state, &rid);
-                nav.elab_open.insert(rid.clone(), !open);
-                nav.cursor = Some(Focus::Elab(rid));
+            Hit::Fold(id) => {
+                let state = &o.tab.state;
+                let open = nav.is_folded_open(state, &id);
+                nav.set_fold(state, &id, !open);
+                nav.cursor = Some(if state.elab(&id).is_some() { Focus::Elab(id) } else { Focus::Item(id) });
             }
         }
         // Clicking elsewhere stops typing, as in the window.

@@ -569,3 +569,32 @@ fn flow_tree_narrow_and_empty() {
     assert!(s.contains("Activity f2") && s.contains("Summary of f2"), "tree above details:\n{s}");
 }
 
+
+#[test]
+fn selected_items_collapse_and_expand_together() {
+    let mut h = Harness::new(80, 30);
+    h.keys("j "); // d1, pending: selectable now
+    h.keys("jj "); // t1
+    assert_eq!(h.nav().marked.iter().collect::<Vec<_>>(), ["d1", "t1"]);
+    assert!(h.screen().contains("We need low memory."), "{}", h.screen());
+    assert!(h.screen().contains("zR expand · zM collapse"), "action bar");
+    assert!(!h.screen().contains("d remove"), "nothing selected can be removed");
+
+    h.keys("zM");
+    let s = h.screen();
+    assert!(!s.contains("We need low memory.") && s.contains("▸ d1") && s.contains("Use egui or iced?"), "{s}");
+    assert!(!s.contains("2 iced"), "options hidden too");
+    assert!(s.contains("▾ d2"), "unselected d2 stays expanded");
+
+    // Expand: one already open by hand stays open.
+    let (x, y) = h.find("▸ d1");
+    h.click(x, y);
+    assert!(h.nav().item_is_open("d1"));
+    h.keys("zR");
+    assert!(h.nav().item_is_open("d1") && h.nav().item_is_open("t1"));
+    assert!(h.screen().contains("We need low memory."));
+
+    // za on a card folds the card, not the section.
+    h.keys("za");
+    assert!(h.nav().is_open(Section::Pending));
+}

@@ -519,11 +519,13 @@ fn status_line(f: &mut Frame, app: &App, r: Rect) {
 /// What you can do with the selection; shown only while something is selected.
 fn action_bar(f: &mut Frame, open: &Open, r: Rect) {
     let n = open.tab.nav.marked.len();
-    let elabs = open.tab.nav.marked.iter().any(|id| open.tab.state.elab(id).is_some());
+    let trashable = open.tab.nav.trashable_marked(&open.tab.state).len();
     let mut spans = vec![Span::styled(format!(" {n} selected "), Style::new().fg(ACCENT).add_modifier(Modifier::REVERSED | Modifier::BOLD))];
-    spans.push(Span::styled("  d remove", Style::new()));
-    if elabs {
-        spans.push(Span::styled(" · zR expand · zM collapse", Style::new()));
+    spans.push(Span::styled("  zR expand · zM collapse", Style::new()));
+    match trashable {
+        0 => {}
+        t if t == n => spans.push(Span::styled(" · d remove", Style::new())),
+        t => spans.push(Span::styled(format!(" · d remove {t} finished"), Style::new())),
     }
     spans.push(Span::styled(" · Esc deselect", dim()));
     f.render_widget(Paragraph::new(Line::from(spans)), r);

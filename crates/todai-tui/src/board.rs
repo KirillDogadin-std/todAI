@@ -82,6 +82,7 @@ impl Board<'_> {
 
         let count = (pending.len() + todos.len()).to_string();
         if self.section(&mut doc, width, Section::Pending, "Pending", &count) {
+            self.nav.mark_groups.push(pending.iter().map(|d| d.id.clone()).chain(todos.iter().map(|t| t.id.clone())).collect());
             subheading(&mut doc, "Decisions");
             if pending.is_empty() {
                 note(&mut doc, "Nothing to decide.");
@@ -200,6 +201,26 @@ impl Board<'_> {
         (spans, w + id_w)
     }
 
+    /// An item card's lead: checkbox, fold marker and id. Returns the spans,
+    /// their width, and whether the card is expanded.
+    fn item_lead(&mut self, doc: &mut Doc, id: &str) -> (Vec<Span<'static>>, usize, bool) {
+        let open = self.nav.item_is_open(id);
+        let (mut spans, w) = self.lead(doc, id, true);
+        // The fold marker sits between the checkbox and the id.
+        let id_span = spans.pop().expect("lead ends with the id");
+        doc.hit(w - str_width(&id_span.content), 2, Hit::Fold(id.to_owned()));
+        spans.push(Span::styled(if open { "▾ " } else { "▸ " }, dim()));
+        spans.push(id_span);
+        (spans, w + 2, open)
+    }
+
+    /// A collapsed item: its title on one line after the lead.
+    fn collapsed(&mut self, doc: &mut Doc, width: usize, id: &str, mut lead: Vec<Span<'static>>, indent: usize) {
+        let title = text::truncate(item_title(self.state, id), width.saturating_sub(indent + 1).max(4));
+        lead.push(Span::raw(title));
+        doc.push(Line::from(lead));
+    }
+
     /// An item's title and context, or its visual-mode selection.
     fn item_text(&mut self, doc: &mut Doc, width: usize, focus: &Focus, lead: Vec<Span<'static>>, indent: usize) {
         let parts = nav::item_parts(self.state, focus);
@@ -230,7 +251,11 @@ impl Board<'_> {
     fn decision_card(&mut self, doc: &mut Doc, width: usize, d: &Decision) {
         let focus = Focus::Item(d.id.clone());
         let (cursor, start) = self.begin(doc, &focus, false);
-        let (lead, indent) = self.lead(doc, &d.id, false);
+        let (lead, indent, open) = self.item_lead(doc, &d.id);
+        if !open {
+            self.collapsed(doc, width, &d.id, lead, indent);
+            return self.end(doc, focus, start, cursor);
+        }
         self.item_text(doc, width, &focus, lead, indent);
         if !d.options.is_empty() {
             self.options(doc, width, indent, d);
@@ -243,7 +268,11 @@ impl Board<'_> {
     fn todo_card(&mut self, doc: &mut Doc, width: usize, t: &Todo) {
         let focus = Focus::Item(t.id.clone());
         let (cursor, start) = self.begin(doc, &focus, false);
-        let (lead, indent) = self.lead(doc, &t.id, false);
+        let (lead, indent, open) = self.item_lead(doc, &t.id);
+        if !open {
+            self.collapsed(doc, width, &t.id, lead, indent);
+            return self.end(doc, focus, start, cursor);
+        }
         self.item_text(doc, width, &focus, lead, indent);
         let hint = if cursor { "x done · i add a note first · e elaborate · K zoom" } else { "" };
         self.field(doc, width, indent, &t.id, cursor, false, hint);
@@ -325,7 +354,11 @@ impl Board<'_> {
     fn resolved_card(&mut self, doc: &mut Doc, width: usize, d: &Decision) {
         let focus = Focus::Item(d.id.clone());
         let (cursor, start) = self.begin(doc, &focus, false);
-        let (lead, indent) = self.lead(doc, &d.id, true);
+        let (lead, indent, open) = self.item_lead(doc, &d.id);
+        if !open {
+            self.collapsed(doc, width, &d.id, lead, indent);
+            return self.end(doc, focus, start, cursor);
+        }
         self.item_text(doc, width, &focus, lead, indent);
         let pad = Span::raw(" ".repeat(indent));
         match &d.status {
@@ -348,7 +381,11 @@ impl Board<'_> {
     fn done_card(&mut self, doc: &mut Doc, width: usize, t: &Todo) {
         let focus = Focus::Item(t.id.clone());
         let (cursor, start) = self.begin(doc, &focus, false);
-        let (lead, indent) = self.lead(doc, &t.id, true);
+        let (lead, indent, open) = self.item_lead(doc, &t.id);
+        if !open {
+            self.collapsed(doc, width, &t.id, lead, indent);
+            return self.end(doc, focus, start, cursor);
+        }
         self.item_text(doc, width, &focus, lead, indent);
         if let Some(Some(n)) = &t.done {
             let cells = text::plain_cells(&format!("note: {n}"), dim());
