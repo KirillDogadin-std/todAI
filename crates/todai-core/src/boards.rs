@@ -121,6 +121,8 @@ pub struct Summary {
     /// Unix ms of the newest event, and of the newest agent event; 0 if none.
     pub last: u64,
     pub last_agent: u64,
+    /// Unix ms since the operator is away on this board.
+    pub away: Option<u64>,
 }
 
 impl Summary {
@@ -136,11 +138,13 @@ impl Summary {
             asked: 0,
             last: 0,
             last_agent: 0,
+            away: None,
         };
         if let Ok((events, state)) = Log::new(path.to_owned()).load_state() {
             s.waiting = state.decisions.iter().filter(|d| d.status == DecisionStatus::Pending).count()
                 + state.todos.iter().filter(|t| t.done.is_none()).count();
             s.asked = state.elabs.iter().filter(|e| e.answer.is_none()).count();
+            s.away = state.away;
             s.last = events.iter().map(|e| e.ts).max().unwrap_or(0);
             s.last_agent = events.iter().filter(|e| e.by == Actor::Agent).map(|e| e.ts).max().unwrap_or(0);
         }

@@ -111,6 +111,13 @@ activities as a tree: tap a node for the agent's summary, its linked cards
 (tap one to jump to it) and pointers, and switch to, park, finish or drop
 it.
 
+**Away** in the header (or `A`) tells the agents on every served board
+that you are away: they assume answers instead of waiting. Back (**I'm
+back**), the decisions they assumed come first under **Audit**, each under
+the one it was assumed on top of, with what was assumed, what it depends
+on and what changing it affects. **Keep** accepts the agent's answer; any
+other answer reaches the agent as a change to rework.
+
 - **Install it** from the browser's menu (Add to Home screen / Install
   app) for its own icon and window; it starts without a connection and
   says it is offline. Browsers allow this (and notifications) only over
@@ -123,7 +130,8 @@ it.
 - **Keys** (with a keyboard; `?` shows them): `j`/`k` next/previous card
   or board, `Enter` answer the card (or open the board), `1`–`9` pick an
   option, `Ctrl+Enter` send from a field, `Esc` leave the field, `e` ask
-  about the card, `h` board list, `a` everything waiting, `/` filter,
+  about the card, `h` board list, `a` everything waiting, `A` away /
+  back, `/` filter,
   `f` flow (in it: `j`/`k` move, `h`/`l` fold, `1`–`9` open a linked card,
   `a` `p` `x` `X` switch to / park / done / drop, `c` now, `Esc` close).
 
@@ -211,7 +219,9 @@ folders that already hold a served board. An agent there then runs
 `waiting` counts pending decisions and open todos, `asked` elaborations
 waiting for an agent. `last` is the newest event in Unix ms (the file's age
 if it has none), `last_agent` the newest agent event. `stale`: nothing
-waits and no one wrote for a week. These routes and types came in
+waits and no one wrote for a week. While the operator is away on a
+board, its row also has `"away"`: Unix ms since when (todai 0.11).
+These routes and types came in
 todai 0.7 without bumping the API version: they are additions, and no
 existing response changed.
 
@@ -232,6 +242,26 @@ run on.
   "elaborations": [{"rid": "r1", "target": "d1", "selection": "A", "note": null, "parent": null, "answer": "**A** is…"}]
 }
 ```
+
+While the operator is away, the view also has `"away"`: Unix ms since
+when. A decision an agent answered while the operator was away also has
+
+```json
+"assumed": {"text": "steak", "after": [], "changed": false},
+"affects": ["d3", "d4"],
+"changed_under": []
+```
+
+It stays `pending` until the operator resolves it (the audit). `after`:
+the decisions whose answer led to this question. `affects`: decisions
+assumed on top of this one, transitively. `changed`: resolved with an
+answer other than the assumed one; `changed_under` lists those changed
+decisions it was (transitively) assumed on top of: it may no longer
+apply. To go away or come back, post `{"type": "away", "on": true}` (or
+`false`) to each board. These fields came in todai 0.11 without bumping
+the API version: they are additions, present only when they say
+something (`affects` and `changed_under` only when non-empty), so a
+board that never used away looks exactly as before.
 
 `status` is `pending`, `resolved` or `withdrawn`; `resolution` is set only
 when resolved. Trashed items are left out. Elaborations with the same root

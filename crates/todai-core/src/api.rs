@@ -79,6 +79,11 @@ pub struct BoardSummaryView {
     pub archived: bool,
     /// Nothing waits, and no one wrote for a week: a hint to archive.
     pub stale: bool,
+    /// Unix ms since the operator is away on this board; absent while they
+    /// are here.
+    /// Added after v2 shipped: absent from older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<u64>,
 }
 
 impl BoardSummaryView {
@@ -92,6 +97,7 @@ impl BoardSummaryView {
             last_agent: s.last_agent,
             archived: crate::boards::is_archived(path),
             stale: s.is_stale(now),
+            away: s.away,
         }
     }
 }
@@ -181,6 +187,11 @@ pub struct BoardView {
     pub decisions: Vec<DecisionView>,
     pub todos: Vec<TodoView>,
     pub elaborations: Vec<ElabView>,
+    /// Unix ms since the operator is away; absent while they are here. Added after v2
+    /// shipped, like every `#[serde(default)]` field here: absent from
+    /// older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -193,6 +204,27 @@ pub struct DecisionView {
     pub status: DecisionState,
     /// The operator's answer, while `status` is `resolved`.
     pub resolution: Option<String>,
+    /// The answer an agent assumed while the operator was away; the
+    /// decision stays `pending` until the operator audits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumed: Option<AssumedView>,
+    /// Decisions assumed on top of this one (transitively), which may no
+    /// longer apply if its answer changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affects: Vec<String>,
+    /// Decisions this one was assumed on top of (transitively) whose audit
+    /// changed the agent's answer: it may no longer apply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_under: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AssumedView {
+    pub text: String,
+    /// The decisions whose answer led to this question.
+    pub after: Vec<String>,
+    /// Resolved with a different answer than the one assumed.
+    pub changed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +278,13 @@ impl BoardView {
                     options: d.options.clone(),
                     status,
                     resolution,
+                    assumed: d.assumed.as_ref().map(|a| AssumedView {
+                        text: a.text.clone(),
+                        after: a.after.clone(),
+                        changed: d.assumption_changed(),
+                    }),
+                    affects: s.dependents(&d.id).iter().map(|x| x.id.clone()).collect(),
+                    changed_under: s.changed_under(&d.id).iter().map(|x| x.id.clone()).collect(),
                 }
             })
             .collect();
@@ -272,7 +311,7 @@ impl BoardView {
                 answer: e.answer.clone(),
             })
             .collect();
-        BoardView { board, last_seq: s.last_seq, decisions, todos, elaborations }
+        BoardView { board, last_seq: s.last_seq, decisions, todos, elaborations, away: s.away }
     }
 }
 

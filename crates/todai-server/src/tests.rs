@@ -535,3 +535,41 @@ fn flow_is_read_and_moved_by_both_roles() {
     assert_eq!(v["nodes"][2]["status_by"], "operator");
     assert_eq!(v["nodes"][1]["status"], "done");
 }
+
+#[test]
+fn away_and_assumptions_show_in_views() {
+    let f = Fixture::new(); // d1 pending
+    let actions = format!("/api/v2/boards/{}/actions", f.id());
+    let board = format!("/api/v2/boards/{}", f.id());
+    assert!(f.get(&board).1.get("away").is_none());
+
+    assert_eq!(f.post(&actions, json!({"type": "away", "on": true})).0, 200);
+    let agent = |k: Kind| f.log.append(Actor::Agent, |_| Ok(k)).unwrap();
+    agent(Kind::DecisionAdd { id: "d2".into(), title: "Rarity?".into(), context: None, options: vec![] });
+    agent(Kind::DecisionAssume { id: "d1".into(), text: "steak".into(), after: vec![] });
+    agent(Kind::DecisionAssume { id: "d2".into(), text: "rare".into(), after: vec!["d1".into()] });
+
+    let (_, v) = f.get(&board);
+    assert!(v["away"].is_u64(), "{v}");
+    assert_eq!(v["decisions"][0]["assumed"], json!({"text": "steak", "after": [], "changed": false}));
+    assert!(v["decisions"][0].get("changed_under").is_none(), "empty lists are left out");
+    assert_eq!(v["decisions"][0]["affects"], json!(["d2"]));
+    let (_, rows) = f.get("/api/v2/summaries");
+    assert!(rows[0]["away"].is_u64(), "{rows}");
+
+    assert_eq!(f.post(&actions, json!({"type": "away", "on": false})).0, 200);
+    assert_eq!(f.post(&actions, json!({"type": "decision.resolve", "id": "d1", "text": "ice-cream"})).0, 200);
+    let (_, v) = f.get(&board);
+    assert!(v.get("away").is_none());
+    assert_eq!(v["decisions"][0]["assumed"]["changed"], json!(true));
+    assert_eq!(v["decisions"][1]["changed_under"], json!(["d1"]));
+    // A view from an older server (no new fields) still parses.
+    let mut old = v.clone();
+    for d in old["decisions"].as_array_mut().unwrap() {
+        for k in ["assumed", "affects", "changed_under"] {
+            d.as_object_mut().unwrap().remove(k);
+        }
+    }
+    old.as_object_mut().unwrap().remove("away");
+    serde_json::from_value::<BoardView>(old).unwrap();
+}

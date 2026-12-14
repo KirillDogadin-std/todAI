@@ -480,6 +480,7 @@ fn summaries(c: &Client) -> Result<Vec<BoardSummaryView>, String> {
                     last_agent: 0,
                     archived: false,
                     stale: false,
+                    away: None,
                 };
                 bs.into_iter().map(blank).collect()
             })

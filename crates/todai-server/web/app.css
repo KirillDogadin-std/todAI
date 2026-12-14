@@ -8,6 +8,7 @@
   --accent: #2f81f7;
   --ok: #3fb950;
   --error: #f85149;
+  --warn: #e3a008;
   --code-bg: #333;
   color-scheme: dark;
 }
@@ -233,3 +234,14 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0.6rem 0; }
 .flow-links { list-style: none; padding: 0; margin: 0.3rem 0; }
 .flow-links li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.15rem 0; }
 .flow-keys { margin: 0; }
+
+/* Away and audit */
+#away-btn.away { color: var(--warn); border-color: var(--warn); font-weight: 600; }
+.audit-head { color: var(--warn); font-weight: 600; margin: 0.5rem 0 0.25rem; }
+.card.depth-1 { margin-left: 1.25rem; }
+.card.depth-2 { margin-left: 2.5rem; }
+.card.depth-3 { margin-left: 3.75rem; }
+.assumed { color: var(--warn); margin: 0.4rem 0 0; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.assumed strong { color: var(--strong); }
+.audit-note { color: var(--muted); margin: 0.25rem 0 0; font-size: 0.9em; }
+.audit-stale { color: var(--error); margin: 0.25rem 0 0; font-size: 0.9em; }

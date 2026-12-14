@@ -88,6 +88,56 @@ function onFeedAnswer(f) {
   if (!baseline && (f.boards.length || f.removed?.length)) {
     notifyAgentPosts(f);
     screen?.onFeed?.(f);
+    refreshAway();
+  }
+}
+
+// ---- away ---------------------------------------------------------------------
+//
+// Away is stored per board (agents read it there), but the operator is one
+// person: the button sets every board that isn't archived.
+
+let awayBoards = []; // summaries of the boards the button acts on
+
+const awaySince = () => {
+  if (!awayBoards.length || awayBoards.some((r) => r.away == null)) return null;
+  return Math.min(...awayBoards.map((r) => r.away));
+};
+
+function drawAway() {
+  const b = $("away-btn");
+  b.hidden = !awayBoards.length;
+  const since = awaySince();
+  b.classList.toggle("away", since != null);
+  b.textContent = since != null ? `Away ${ago(since).replace(/ ago$/, "")} · I'm back` : "Away";
+}
+
+async function refreshAway() {
+  try {
+    awayBoards = (await api("/summaries")).filter((r) => !r.archived);
+  } catch {
+    return; // the screen reports connection errors
+  }
+  drawAway();
+}
+
+async function toggleAway() {
+  const b = $("away-btn");
+  b.disabled = true;
+  try {
+    await refreshAway();
+    const on = awaySince() == null;
+    await Promise.all(
+      awayBoards.filter((r) => (r.away != null) !== on).map((r) => act(r.board.id, { type: "away", on })),
+    );
+    status(on ? "away: agents assume answers for you to audit" : "back: audit what they assumed", "ok");
+    await refreshAway();
+    await screen?.refresh();
+  } catch (e) {
+    if (e instanceof AuthError) return showLogin(e.message);
+    status(e.message, "error");
+  } finally {
+    b.disabled = false;
   }
 }
 
@@ -454,6 +504,40 @@ function renderBoards() {
   }
 }
 
+// Pending decisions, those an agent assumed while the operator was away
+// first, each after the one it was assumed on top of: [[decision, depth]].
+function pendingDecisions(v) {
+  const pending = v.decisions.filter((d) => d.status === "pending");
+  const audit = pending.filter((d) => d.assumed);
+  const inAudit = new Set(audit.map((d) => d.id));
+  const parent = (d) => d.assumed.after.find((p) => inAudit.has(p));
+  const out = [];
+  const seen = new Set();
+  const walk = (d, depth) => {
+    if (seen.has(d.id)) return;
+    seen.add(d.id);
+    out.push([d, depth]);
+    for (const c of audit.filter((c) => parent(c) === d.id)) walk(c, depth + 1);
+  };
+  for (const d of audit.filter((d) => !parent(d))) walk(d, 0);
+  return { audit: out, asked: pending.filter((d) => !d.assumed) };
+}
+
+// The cards for pending decisions, audit group first.
+function pendingCards(v) {
+  const { audit, asked } = pendingDecisions(v);
+  const cards = [];
+  if (audit.length) {
+    cards.push(el("p", "audit-head", `Audit: ${audit.length} decided while you were away`));
+    for (const [d, depth] of audit) {
+      const c = decisionCard(v, d);
+      if (depth) c.classList.add(`depth-${Math.min(depth, 3)}`);
+      cards.push(c);
+    }
+  }
+  return [...cards, ...asked.map((d) => decisionCard(v, d))];
+}
+
 // Items that wait for the operator: pending decisions and open todos.
 const waiting = (v) => v.decisions.filter((d) => d.status === "pending").length + v.todos.filter((t) => !t.done).length;
 
@@ -529,7 +613,7 @@ function drawBoard(v) {
   const pendingD = v.decisions.filter((d) => d.status === "pending");
   const openT = v.todos.filter((t) => !t.done);
   main.append(section("Waiting for you", pendingD.length + openT.length, [
-    ...pendingD.map((d) => decisionCard(v, d)),
+    ...pendingCards(v),
     ...openT.map((t) => todoCard(v, t)),
   ], "Nothing is waiting for you."));
 
@@ -600,7 +684,7 @@ function drawInbox(views) {
     a.href = `#/b/${v.board.id}`;
     head.append(a, el("span", "count", String(waiting(v))));
     main.append(head);
-    for (const d of v.decisions.filter((d) => d.status === "pending")) main.append(decisionCard(v, d));
+    main.append(...pendingCards(v));
     for (const t of v.todos.filter((t) => !t.done)) main.append(todoCard(v, t));
   }
 }
@@ -663,11 +747,54 @@ async function send(v, kind, draftKey, btn) {
   }
 }
 
+// What an agent assumed for `d` while the operator was away, what it was
+// assumed on top of, and what changing it affects.
+function auditLines(v, d, key) {
+  const a = d.assumed;
+  if (!a) return [];
+  const byId = new Map(v.decisions.map((x) => [x.id, x]));
+  const title = (id) => plainText(byId.get(id)?.title || "").trim();
+  const out = [];
+  if (d.status === "pending") {
+    const p = el("p", "assumed");
+    const what = el("span", null, "Assumed while you were away: ");
+    what.append(el("strong", null, a.text));
+    const keep = button("Keep", () => send(v, { type: "decision.resolve", id: d.id, text: a.text }, key, keep), "small");
+    keep.title = "Resolve with the agent's answer";
+    p.append(what, keep);
+    out.push(p);
+  } else if (d.status === "resolved") {
+    out.push(a.changed
+      ? el("p", "assumed", `Audit changed the agent's answer "${a.text}"`)
+      : el("p", "audit-note", "Audit kept the agent's answer"));
+  }
+  if (d.changed_under?.length) {
+    const what = d.changed_under.map((id) => {
+      const p = byId.get(id);
+      return `${id} changed from "${p?.assumed?.text ?? ""}" to "${p?.resolution ?? ""}"`;
+    });
+    out.push(el("p", "audit-stale", `May no longer apply: ${what.join("; ")}`));
+  }
+  if (a.after.length) {
+    const what = a.after.map((id) => {
+      const p = byId.get(id);
+      const answer = p?.status === "resolved" ? p.resolution : p?.assumed ? `assumed ${p.assumed.text}` : "open";
+      return `${id} ${title(id)} (${answer})`;
+    });
+    out.push(el("p", "audit-note", `Depends on ${what.join(", ")}`));
+  }
+  if (d.status === "pending" && d.affects?.length) {
+    out.push(el("p", "audit-note", `Changing this affects: ${d.affects.map((id) => `${id} ${title(id)}`).join(", ")}`));
+  }
+  return out;
+}
+
 function decisionCard(v, d) {
   const c = card(d.id);
   c.append(itemBody(d));
   const key = `resolve:${v.board.id}:${d.id}`;
   const input = draftInput(key, true, "your answer");
+  c.append(...auditLines(v, d, key));
   if (d.options.length) {
     const opts = el("div", "options");
     d.options.forEach((o) => {
@@ -710,6 +837,7 @@ function resolvedCard(v, d) {
   const c = card(d.id);
   c.classList.add("finished");
   c.append(itemBody(d, d.status === "withdrawn"));
+  c.append(...auditLines(v, d));
   c.append(d.status === "resolved"
     ? el("p", "resolution", `» ${d.resolution}`)
     : el("p", "muted", "withdrawn by the agent"));
@@ -854,6 +982,7 @@ async function route() {
   takeTokenFromUrl();
   if (!token()) return showLogin();
   runFeed();
+  refreshAway();
   const m = location.hash.match(/^#\/b\/([0-9a-f]{16})$/);
   try {
     if (m) await showBoard(m[1]);
@@ -892,6 +1021,7 @@ const KEYS = [
   ["f", "flow: the session's activities as a tree (j k, h l fold, 1–9 open a linked card, a p x X switch / park / done / drop)"],
   ["h", "board list"],
   ["a", "everything waiting"],
+  ["A", "away / back: agents assume answers instead of waiting, for you to audit (also the Away button)"],
   ["/", "filter the board list"],
   ["?", "this help"],
 ];
@@ -951,6 +1081,7 @@ document.addEventListener("keydown", (e) => {
   if (k === "k") return setCurrent(current < 0 ? 0 : current - 1);
   if (k === "h") return (location.hash = "#/");
   if (k === "a") return (location.hash = "#/inbox");
+  if (k === "A") return toggleAway();
   if (k === "/") {
     const f = $("main").querySelector("input[type=search]");
     if (f) {
@@ -988,6 +1119,9 @@ window.addEventListener("hashchange", () => {
   drawFlowButton(null);
 });
 $("flow-btn").addEventListener("click", () => flow.toggle());
+$("away-btn").addEventListener("click", toggleAway);
+// The away time on the button moves on.
+setInterval(() => awayBoards.length && drawAway(), 60_000);
 
 setUpWorker();
 setUpNotifications();
