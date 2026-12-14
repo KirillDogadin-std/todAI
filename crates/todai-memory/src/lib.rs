@@ -235,7 +235,13 @@ impl Memory {
         replaces: &[String],
     ) -> Result<(Card, Vec<Snap>)> {
         let draft = draft.validate()?;
-        let (draft, snaps) = recall::snap(&mut self.conn, draft, e, new_keys)?;
+        let mut leaving = Vec::new();
+        for r in replaces {
+            if let Some(c) = self.card(r)? {
+                leaving.push(c.id);
+            }
+        }
+        let (draft, snaps) = recall::snap(&mut self.conn, draft, e, new_keys, &leaving)?;
         Ok((self.create_replacing(draft, actor, source, replaces)?, snaps))
     }
 
@@ -262,7 +268,7 @@ impl Memory {
         if !problems.is_empty() {
             bail!("can't add these keys:\n- {}", problems.join("\n- "));
         }
-        let (keys, snaps) = recall::snap_keys(&mut self.conn, keys, e, new_keys)?;
+        let (keys, snaps) = recall::snap_keys(&mut self.conn, keys, e, new_keys, &[])?;
         let added: Vec<String> = keys.into_iter().filter(|k| !card.keys.contains(k)).collect();
         if added.is_empty() {
             return Ok((card, added, snaps));

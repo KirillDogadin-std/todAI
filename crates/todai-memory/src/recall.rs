@@ -32,8 +32,14 @@ pub struct Snap {
     pub similarity: f32,
 }
 
-/// Every key with its vector for `e`, computing the ones not cached yet.
-pub(crate) fn vectors(conn: &mut Connection, e: &dyn Embedder) -> Result<Vec<(String, Option<Vec<f32>>)>> {
+/// Every key of a current card with its vector for `e`, computing the ones
+/// not cached yet. Cards in `leaving` don't count: their keys, unless
+/// another card has them, are about to leave the vocabulary.
+pub(crate) fn vectors(
+    conn: &mut Connection,
+    e: &dyn Embedder,
+    leaving: &[String],
+) -> Result<Vec<(String, Option<Vec<f32>>)>> {
     let missing: Vec<(i64, String)> = {
         let mut stmt = conn.prepare(
             "SELECT k.id, k.phrase FROM key k
@@ -52,12 +58,14 @@ pub(crate) fn vectors(conn: &mut Connection, e: &dyn Embedder) -> Result<Vec<(St
     }
     // Only keys of current cards: a key left behind by replaced cards would
     // take a phrase's slot and lead nowhere.
+    let leaving_json = serde_json::to_string(leaving)?;
     let mut stmt = conn.prepare(
         "SELECT k.phrase, v.vec FROM key k JOIN key_vector v ON v.key = k.id AND v.model = ?1
          WHERE EXISTS (SELECT 1 FROM tagged t JOIN card c ON c.id = t.card
-                       WHERE t.key = k.id AND c.replaced_by IS NULL)",
+                       WHERE t.key = k.id AND c.replaced_by IS NULL
+                       AND c.id NOT IN (SELECT value FROM json_each(?2)))",
     )?;
-    let rows = stmt.query_map([e.id()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)))?;
+    let rows = stmt.query_map(params![e.id(), leaving_json], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)))?;
     let mut out = Vec::new();
     for row in rows {
         let (phrase, blob) = row?;
@@ -86,7 +94,7 @@ fn near(phrase: &str, keys: &[(String, Option<Vec<f32>>)], e: &dyn Embedder, min
 }
 
 pub(crate) fn recall(conn: &mut Connection, phrases: &[String], e: &dyn Embedder) -> Result<Vec<Hit>> {
-    let keys = vectors(conn, e)?;
+    let keys = vectors(conn, e, &[])?;
     // card id → (phrase → best (key, similarity))
     let mut reached: HashMap<String, Vec<(String, String, f32)>> = HashMap::new();
     for phrase in phrases.iter().filter(|p| !normalize_key(p).is_empty()) {
@@ -132,21 +140,25 @@ pub(crate) fn snap(
     mut draft: CardDraft,
     e: &dyn Embedder,
     confirmed: &[String],
+    leaving: &[String],
 ) -> Result<(CardDraft, Vec<Snap>)> {
-    let (keys, snaps) = snap_keys(conn, std::mem::take(&mut draft.keys), e, confirmed)?;
+    let (keys, snaps) = snap_keys(conn, std::mem::take(&mut draft.keys), e, confirmed, leaving)?;
     draft.keys = keys;
     Ok((draft, snaps))
 }
 
-/// [`snap`] for bare keys (already normalised).
+/// [`snap`] for bare keys (already normalised). Keys only the cards in
+/// `leaving` have (cards being replaced) are neither snapped onto nor
+/// reported as near.
 pub(crate) fn snap_keys(
     conn: &mut Connection,
     new: Vec<String>,
     e: &dyn Embedder,
     confirmed: &[String],
+    leaving: &[String],
 ) -> Result<(Vec<String>, Vec<Snap>)> {
     let confirmed: Vec<String> = confirmed.iter().map(|k| normalize_key(k)).collect();
-    let existing = vectors(conn, e)?;
+    let existing = vectors(conn, e, leaving)?;
     let mut keys = Vec::new();
     let mut snaps = Vec::new();
     let mut problems = Vec::new();

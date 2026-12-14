@@ -475,3 +475,24 @@ fn a_merged_card_replaces_the_old_ones() {
     let kinds: Vec<String> = m.events(0).unwrap().into_iter().map(|e| e.kind).collect();
     assert_eq!(kinds, ["created", "created", "created", "created", "superseded", "superseded"]);
 }
+
+#[test]
+fn keys_of_replaced_cards_dont_count_as_near() {
+    let (_d, mut m) = mem();
+    let old = m.create(draft(Class::Context, "old", &["memory usage"]), Actor::Agent, None).unwrap();
+    // Alone, "ram usage" is refused as close to "memory usage"...
+    assert!(m.remember(draft(Class::Context, "g", &["ram usage"]), Actor::Agent, None, e(), &[], &[]).is_err());
+    // ...but not when the only card with "memory usage" is being replaced.
+    let (c, snaps) =
+        m.remember(draft(Class::Context, "new", &["ram usage"]), Actor::Agent, None, e(), &[], &[old.id[..5].to_owned()]).unwrap();
+    assert_eq!((c.keys, snaps), (vec!["ram usage".to_owned()], vec![]));
+    let keys: Vec<String> = m.keys().unwrap().into_iter().map(|(k, _)| k).collect();
+    assert_eq!(keys, ["ram usage"]);
+
+    // A key another current card still has does count.
+    let other = m.create(draft(Class::Context, "other", &["http server"]), Actor::Agent, None).unwrap();
+    let mid = m.create(draft(Class::Context, "mid", &["http server"]), Actor::Agent, None).unwrap();
+    let err = m.remember(draft(Class::Context, "n", &["web server"]), Actor::Agent, None, e(), &[], &[mid.id.clone()]);
+    assert!(format!("{:#}", err.unwrap_err()).contains("\"web server\" is close to \"http server\""));
+    assert!(m.card(&other.id).unwrap().unwrap().replaced_by.is_none());
+}
