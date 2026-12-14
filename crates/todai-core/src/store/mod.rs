@@ -6,7 +6,7 @@ mod event;
 mod state;
 
 pub use event::{Actor, Event, FlowStatus, Kind};
-pub use state::{Decision, DecisionStatus, Elab, Flow, State, Todo, unprocessed};
+pub use state::{Assumption, Decision, DecisionStatus, Elab, Flow, State, Todo, same_answer, unprocessed};
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};

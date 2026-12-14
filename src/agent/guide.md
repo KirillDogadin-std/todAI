@@ -67,6 +67,26 @@ Updates mean:
   The operator reads the thread as one conversation, so build on what you
   already said instead of repeating it (`todai show BOARD` prints the thread).
 
+## Away
+
+The operator can mark themselves away (`the operator is AWAY now` arrives
+in your updates; `todai show` says `Operator: AWAY`). Then no answer is
+coming soon, so don't block on one:
+
+    todai assume BOARD dN "<answer>" [--after dM]
+    todai add-decision BOARD "<title>" ... --assume "<answer>" [--after dM]
+
+- Pick what you would recommend and keep working on it. Record every
+  choice you would have asked about, so none is made silently.
+- `--after dM`: the decisions whose answer led to this question (steak
+  rarity is asked only because "what to eat" was assumed steak). The
+  operator then sees which choices fall with a changed one.
+- Keep assumed work easy to change: small commits, note the decision id.
+- When they are back, each assumed decision resolves as **kept** or
+  **CHANGED**. On a change, rework what you built on it, and for each
+  decision listed as assumed on top of it: withdraw it (and undo its work)
+  if it no longer makes sense, otherwise ask it again.
+
 ## Elaborate
 
     todai elaborate BOARD rN - <<'EOF'

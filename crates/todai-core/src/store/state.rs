@@ -21,6 +21,39 @@ pub struct Decision {
     pub options: Vec<String>,
     #[serde(flatten)]
     pub status: DecisionStatus,
+    /// The agent's answer while the operator was away, kept after the
+    /// operator resolves it, so the audit shows what was kept or changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assumed: Option<Assumption>,
+}
+
+/// An answer the agent assumed while the operator was away.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Assumption {
+    pub text: String,
+    /// Decisions this one only makes sense given.
+    pub after: Vec<String>,
+    pub seq: u64,
+}
+
+impl Decision {
+    /// Assumed while the operator was away and not yet audited.
+    pub fn awaits_audit(&self) -> bool {
+        self.assumed.is_some() && self.status == DecisionStatus::Pending
+    }
+
+    /// Audited with a different answer than the agent assumed.
+    pub fn assumption_changed(&self) -> bool {
+        match (&self.assumed, &self.status) {
+            (Some(a), DecisionStatus::Resolved { text, .. }) => !same_answer(&a.text, text),
+            _ => false,
+        }
+    }
+}
+
+/// Answers compare without case or surrounding space.
+pub fn same_answer(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +122,8 @@ pub struct State {
     pub acked_seq: u64,
     /// Ids of items (and elaborations) the operator trashed.
     pub trashed: BTreeSet<String>,
+    /// Since when (Unix ms) the operator is away; `None` while present.
+    pub away: Option<u64>,
     // Counters, so ids are never reused after a trash.
     #[serde(skip)]
     counts: [usize; 4],
@@ -208,6 +243,48 @@ impl State {
         self.is_finished(id) || self.elab(id).is_some()
     }
 
+    /// Decisions assumed on top of `id`, directly or through others, in
+    /// the order they were added: what an audit that changes `id` affects.
+    pub fn dependents(&self, id: &str) -> Vec<&Decision> {
+        let mut out: Vec<&Decision> = Vec::new();
+        let mut frontier = vec![id.to_owned()];
+        while let Some(cur) = frontier.pop() {
+            for d in &self.decisions {
+                let on_cur = d.assumed.as_ref().is_some_and(|a| a.after.contains(&cur));
+                if on_cur && d.id != id && !out.iter().any(|o| o.id == d.id) {
+                    out.push(d);
+                    frontier.push(d.id.clone());
+                }
+            }
+        }
+        out.sort_by_key(|d| self.decisions.iter().position(|x| x.id == d.id));
+        out
+    }
+
+    /// The decisions `id` was assumed on top of, directly or not, nearest first.
+    pub fn depends_on(&self, id: &str) -> Vec<&Decision> {
+        let mut out: Vec<&Decision> = Vec::new();
+        let mut frontier = vec![id.to_owned()];
+        while let Some(cur) = frontier.pop() {
+            let Some(a) = self.decision(&cur).and_then(|d| d.assumed.as_ref()) else { continue };
+            for p in &a.after {
+                if p != id && !out.iter().any(|o| &o.id == p)
+                    && let Some(d) = self.decision(p)
+                {
+                    out.push(d);
+                    frontier.push(p.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The decisions under `id` whose audit changed the agent's answer: `id`
+    /// was assumed given an answer that no longer holds.
+    pub fn changed_under(&self, id: &str) -> Vec<&Decision> {
+        self.depends_on(id).into_iter().filter(|d| d.assumption_changed()).collect()
+    }
+
     /// Late agent events about trashed things are accepted and ignored, so an
     /// agent never errors because the operator tidied up.
     fn ignored_after_trash(&self, kind: &Kind) -> bool {
@@ -244,6 +321,33 @@ impl State {
             },
             Kind::DecisionWithdraw { id } if self.decision(id).is_none() => {
                 bail!("no decision {id}")
+            }
+            Kind::DecisionAssume { id, text, after } => {
+                if self.away.is_none() {
+                    bail!("the operator is here: ask and wait for their answer instead of assuming one");
+                }
+                match self.decision(id).map(|d| &d.status) {
+                    None => bail!("no decision {id}"),
+                    Some(DecisionStatus::Pending) => {}
+                    Some(_) => bail!("decision {id} is not pending"),
+                }
+                if text.trim().is_empty() {
+                    bail!("assume what? the answer is empty");
+                }
+                for p in after {
+                    if p == id {
+                        bail!("{id} can't depend on itself");
+                    }
+                    if self.decision(p).is_none() {
+                        bail!("no decision {p}");
+                    }
+                    if self.depends_on(p).iter().any(|d| &d.id == id) {
+                        bail!("{p} already depends on {id}");
+                    }
+                }
+            }
+            Kind::Away { on } if *on == self.away.is_some() => {
+                bail!("the operator is already {}", if *on { "away" } else { "here" })
             }
             Kind::TodoAdd { id, .. } if self.todo(id).is_some() => {
                 bail!("todo {id} already exists")
@@ -324,6 +428,7 @@ impl State {
                 context: context.clone(),
                 options: options.clone(),
                 status: DecisionStatus::Pending,
+                assumed: None,
                 })
             }
             Kind::DecisionResolve { id, text } => {
@@ -331,6 +436,10 @@ impl State {
                     DecisionStatus::Resolved { text: text.clone(), seq: e.seq }
             }
             Kind::DecisionReopen { id } => self.decision_mut(id).status = DecisionStatus::Pending,
+            Kind::DecisionAssume { id, text, after } => {
+                self.decision_mut(id).assumed = Some(Assumption { text: text.clone(), after: after.clone(), seq: e.seq })
+            }
+            Kind::Away { on } => self.away = on.then_some(e.ts),
             Kind::DecisionWithdraw { id } => {
                 self.decision_mut(id).status = DecisionStatus::Withdrawn
             }

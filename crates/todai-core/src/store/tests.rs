@@ -284,3 +284,48 @@ fn flow_nodes_validate_and_keep_one_active_path() {
     assert_eq!(s.flow("f3").unwrap().links, ["d1"]);
     assert_eq!(s.flow("f3").unwrap().summary.as_deref(), Some("s"));
 }
+
+#[test]
+fn assumptions_only_while_away_and_their_dependents() {
+    let (_d, log) = tmp_log();
+    let eat = add_decision(&log, "What to eat?");
+    let rarity = add_decision(&log, "Steak rarity?");
+    let sauce = add_decision(&log, "Sauce?");
+    let other = add_decision(&log, "Tabs or spaces?");
+    let assume = |id: &str, text: &str, after: &[&str]| {
+        log.append(Actor::Agent, |_| {
+            Ok(Kind::DecisionAssume { id: id.into(), text: text.into(), after: after.iter().map(|a| a.to_string()).collect() })
+        })
+    };
+    assert!(format!("{:#}", assume(&eat, "steak", &[]).unwrap_err()).contains("the operator is here"));
+    assert!(log.append(Actor::Agent, |_| Ok(Kind::Away { on: true })).is_err(), "only the operator goes away");
+
+    log.append(Actor::Operator, |_| Ok(Kind::Away { on: true })).unwrap();
+    assert!(log.append(Actor::Operator, |_| Ok(Kind::Away { on: true })).is_err(), "already away");
+    assume(&eat, "steak", &[]).unwrap();
+    assume(&rarity, "medium-rare", &[&eat]).unwrap();
+    assume(&sauce, "pepper", &[&rarity]).unwrap();
+    assert!(assume(&eat, "x", &[&sauce]).is_err(), "no cycles");
+    assert!(assume(&other, "x", &["d9"]).is_err(), "no such decision");
+    assert!(assume(&other, " ", &[]).is_err(), "empty");
+
+    let (_, s) = log.load_state().unwrap();
+    assert!(s.away.is_some());
+    let ids = |v: Vec<&Decision>| v.into_iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(s.dependents(&eat)), [rarity.clone(), sauce.clone()], "transitive, in board order");
+    assert_eq!(ids(s.depends_on(&sauce)), [rarity.clone(), eat.clone()], "nearest first");
+    assert!(s.dependents(&other).is_empty());
+    assert!(s.decision(&eat).unwrap().awaits_audit());
+
+    // Back: the audit changes the root; what was built on it is flagged.
+    log.append(Actor::Operator, |_| Ok(Kind::Away { on: false })).unwrap();
+    assert!(assume(&other, "tabs", &[]).is_err(), "back: no more assuming");
+    log.append(Actor::Operator, |_| Ok(Kind::DecisionResolve { id: eat.clone(), text: "ice-cream".into() })).unwrap();
+    log.append(Actor::Operator, |_| Ok(Kind::DecisionResolve { id: rarity.clone(), text: "Medium-Rare ".into() })).unwrap();
+    let (_, s) = log.load_state().unwrap();
+    assert!(s.away.is_none());
+    assert!(s.decision(&eat).unwrap().assumption_changed());
+    assert!(!s.decision(&rarity).unwrap().assumption_changed(), "same answer, case and space aside");
+    assert_eq!(ids(s.changed_under(&sauce)), [eat.clone()]);
+    assert_eq!(ids(s.changed_under(&rarity)), [eat]);
+}

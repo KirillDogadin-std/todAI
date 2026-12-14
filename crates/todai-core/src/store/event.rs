@@ -36,6 +36,18 @@ pub enum Kind {
     DecisionReopen { id: String },
     #[serde(rename = "decision.withdraw")]
     DecisionWithdraw { id: String },
+    /// While the operator is away, the agent's own provisional answer to a
+    /// pending decision, so it can keep working. The operator audits it on
+    /// return: resolving the decision keeps or changes it. `after` names
+    /// the decisions this one only makes sense given (their answers, as
+    /// assumed or resolved, led to this question).
+    #[serde(rename = "decision.assume")]
+    DecisionAssume {
+        id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<String>,
+    },
 
     #[serde(rename = "todo.add")]
     TodoAdd {
@@ -70,6 +82,11 @@ pub enum Kind {
     /// The operator removed finished items (and their elaborations) from the board.
     #[serde(rename = "item.trash")]
     Trash { ids: Vec<String> },
+
+    /// The operator stepped away (`on`) or came back. While away, agents
+    /// don't wait for answers: they assume them (`decision.assume`).
+    #[serde(rename = "away")]
+    Away { on: bool },
 
     /// The agent has consumed operator events up to and including `upto_seq`.
     #[serde(rename = "ack")]
@@ -156,6 +173,7 @@ impl Kind {
         match self {
             Kind::DecisionAdd { .. }
             | Kind::DecisionWithdraw { .. }
+            | Kind::DecisionAssume { .. }
             | Kind::TodoAdd { .. }
             | Kind::ElabAdd { .. }
             | Kind::Ack { .. }
@@ -167,6 +185,7 @@ impl Kind {
             | Kind::TodoDone { .. }
             | Kind::TodoUndone { .. }
             | Kind::ElabRequest { .. }
+            | Kind::Away { .. }
             | Kind::Trash { .. } => Some(Actor::Operator),
         }
     }

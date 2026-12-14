@@ -98,6 +98,24 @@ enum Cmd {
         /// Quick-pick answer; repeatable.
         #[arg(short, long = "option")]
         options: Vec<String>,
+        /// Only while the operator is away: the answer you assume, so you
+        /// can go on; they audit it when back.
+        #[arg(long)]
+        assume: Option<String>,
+        /// With --assume: decisions whose answer led to this question
+        /// (repeat, or comma separate).
+        #[arg(long, value_delimiter = ',', requires = "assume")]
+        after: Vec<String>,
+    },
+    /// [agent] While the operator is away: assume an answer to a pending
+    /// decision and go on. They audit it when back.
+    Assume {
+        file: PathBuf,
+        id: String,
+        text: String,
+        /// Decisions whose answer led to this question (repeat, or comma separate).
+        #[arg(long, value_delimiter = ',')]
+        after: Vec<String>,
     },
     /// [agent] Ask the operator to do something by hand. Prints the new id.
     AddTodo {
@@ -144,6 +162,12 @@ enum Cmd {
 
     /// [operator] Resolve a decision.
     Resolve { file: PathBuf, id: String, text: String },
+    /// [operator] Tell agents you are away (`on`) or back (`off`).
+    Away {
+        file: PathBuf,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// [operator] Reopen a resolved decision.
     Reopen { file: PathBuf, id: String },
     /// [operator] Mark a todo done.
@@ -282,11 +306,27 @@ pub fn run(cli: Cli) -> Result<()> {
             None => println!("todai: window not running"),
         },
 
-        Cmd::AddDecision { file, title, context, options } => {
-            let e = board(&file)?.append(Actor::Agent, |s| {
-                Ok(Kind::DecisionAdd { id: s.next_decision_id(), title, context, options })
-            })?;
+        Cmd::AddDecision { file, title, context, options, assume, after } => {
+            let b = board(&file)?;
+            if assume.is_some() {
+                // Check before posting, so a refused assumption leaves no half-made decision.
+                let (_, s) = b.load()?;
+                if s.away.is_none() {
+                    bail!("the operator is here: ask without --assume and wait for their answer");
+                }
+                if let Some(p) = after.iter().find(|p| s.decision(p).is_none()) {
+                    bail!("--after {p}: no decision {p}");
+                }
+            }
+            let e = b.append(Actor::Agent, |s| Ok(Kind::DecisionAdd { id: s.next_decision_id(), title, context, options }))?;
             print_id(&e.kind);
+            if let (Some(text), Kind::DecisionAdd { id, .. }) = (assume, &e.kind) {
+                let id = id.clone();
+                b.append(Actor::Agent, |_| Ok(Kind::DecisionAssume { id, text, after }))?;
+            }
+        }
+        Cmd::Assume { file, id, text, after } => {
+            board(&file)?.append(Actor::Agent, |_| Ok(Kind::DecisionAssume { id, text, after }))?;
         }
         Cmd::AddTodo { file, title, context } => {
             let e = board(&file)?.append(Actor::Agent, |s| {
@@ -321,6 +361,15 @@ pub fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Wait { file, timeout, no_ack } => {
             let board = board(&file)?;
+            // An away notice the agent already read must not leave it
+            // blocked on answers that won't come soon.
+            if let Some(since) = board.load()?.1.away {
+                eprintln!(
+                    "todai: the operator is away ({}): answers come only when they are back. \
+                     Don't block on this: assume answers (`todai assume`) and go on.",
+                    ago(since)
+                );
+            }
             let registered = agent::claude::register_waiter(std::path::Path::new(&board.label()));
             let deadline = timeout.map(|t| Instant::now() + Duration::from_secs(t));
             loop {
@@ -366,6 +415,9 @@ pub fn run(cli: Cli) -> Result<()> {
             }
         }
 
+        Cmd::Away { file, state } => {
+            log(&file)?.append(Actor::Operator, |_| Ok(Kind::Away { on: state == "on" }))?;
+        }
         Cmd::Resolve { file, id, text } => {
             log(&file)?.append(Actor::Operator, |_| Ok(Kind::DecisionResolve { id, text }))?;
         }
@@ -558,8 +610,22 @@ fn print_inbox(board: &todai_client::board::Board, ack: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// `since` (Unix ms) as "for 12 min".
+fn ago(since: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let min = now.saturating_sub(since) / 60_000;
+    match min {
+        0 => "for less than a minute".to_owned(),
+        m if m < 120 => format!("for {m} min"),
+        m => format!("for {} h", m / 60),
+    }
+}
+
 fn render(s: &State) -> String {
     let mut out = String::new();
+    if let Some(since) = s.away {
+        out.push_str(&format!("Operator: AWAY {}\n", ago(since)));
+    }
     let mut section = |name: &str, lines: Vec<String>| {
         out.push_str(name);
         out.push('\n');
@@ -596,6 +662,19 @@ fn render(s: &State) -> String {
     let mut made = Vec::new();
     for d in &s.decisions {
         match &d.status {
+            DecisionStatus::Pending if d.assumed.is_some() => {
+                let a = d.assumed.as_ref().unwrap();
+                let mut l = format!("{}  {}", d.id, d.title);
+                if !d.options.is_empty() {
+                    l.push_str(&format!("  [{}]", d.options.join(" | ")));
+                }
+                l.push_str(&format!("  (assumed while away: {})", a.text));
+                if !a.after.is_empty() {
+                    l.push_str(&format!(" (after {})", a.after.join(", ")));
+                }
+                pending.push(l);
+                pending.extend(elabs_for(&d.id));
+            }
             DecisionStatus::Pending => {
                 let mut l = format!("{}  {}", d.id, d.title);
                 if !d.options.is_empty() {

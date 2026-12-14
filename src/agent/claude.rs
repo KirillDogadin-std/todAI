@@ -66,10 +66,17 @@ fn stop(session: &str, input: &Value) -> Result<Option<Value>> {
         return Ok(None);
     }
     let b = board.display();
-    let reason = format!(
-        "todai: {open} item(s) on {b} still wait for the operator and nothing is watching for their answers. \
-         Run `todai wait {b}` as a background command so you are woken when they answer, then finish your turn."
-    );
+    let reason = if state.away.is_some() {
+        format!(
+            "todai: the operator is away and {open} item(s) on {b} are open. Run `todai wait {b}` as a \
+             background command so you are woken when they are back (their audit arrives then), then finish your turn."
+        )
+    } else {
+        format!(
+            "todai: {open} item(s) on {b} still wait for the operator and nothing is watching for their answers. \
+             Run `todai wait {b}` as a background command so you are woken when they answer, then finish your turn."
+        )
+    };
     Ok(Some(json!({ "decision": "block", "reason": reason })))
 }
 
