@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use todai_client::nav::{self, Focus, FocusRequest, Nav, Section};
 use todai_client::store::{Decision, DecisionStatus, Elab, Kind, State, Todo};
@@ -82,12 +82,25 @@ impl Board<'_> {
 
         let count = (pending.len() + todos.len()).to_string();
         if self.section(&mut doc, width, Section::Pending, "Pending", &count) {
-            self.nav.mark_groups.push(pending.iter().map(|d| d.id.clone()).chain(todos.iter().map(|t| t.id.clone())).collect());
+            let (audit, asked): (Vec<&Decision>, Vec<&Decision>) = pending.iter().partition(|d| d.awaits_audit());
+            let audit = todai_client::tab::audit_order(&audit);
+            self.nav.mark_groups.push(
+                audit.iter().map(|(d, _)| d.id.clone()).chain(asked.iter().map(|d| d.id.clone())).chain(todos.iter().map(|t| t.id.clone())).collect(),
+            );
+            if !audit.is_empty() {
+                let s = format!("Audit: {} decided while you were away", audit.len());
+                doc.push(Line::from(vec![Span::raw("  "), Span::styled(s, bold().fg(Color::Yellow))]));
+                // Parents first; the cards' "depends on" lines show the tree.
+                for (d, _) in &audit {
+                    self.decision_card(&mut doc, width, d);
+                }
+                doc.push(Line::default());
+            }
             subheading(&mut doc, "Decisions");
-            if pending.is_empty() {
+            if asked.is_empty() {
                 note(&mut doc, "Nothing to decide.");
             }
-            for d in &pending {
+            for d in &asked {
                 self.decision_card(&mut doc, width, d);
             }
             doc.push(Line::default());
@@ -257,6 +270,7 @@ impl Board<'_> {
             return self.end(doc, focus, start, cursor);
         }
         self.item_text(doc, width, &focus, lead, indent);
+        self.audit_lines(doc, width, indent, d);
         if !d.options.is_empty() {
             self.options(doc, width, indent, d);
         }
@@ -277,6 +291,58 @@ impl Board<'_> {
         let hint = if cursor { "x done · i add a note first · e elaborate · K zoom" } else { "" };
         self.field(doc, width, indent, &t.id, cursor, false, hint);
         self.end(doc, focus, start, cursor);
+    }
+
+    /// For a decision assumed while the operator was away: the assumption,
+    /// what it depends on, and what changing it affects (as in the window).
+    fn audit_lines(&mut self, doc: &mut Doc, width: usize, indent: usize, d: &Decision) {
+        let state = self.state;
+        let Some(a) = &d.assumed else { return };
+        let warn = Style::new().fg(Color::Yellow);
+        let mut put = |s: String, style: Style| {
+            let pad = vec![Span::raw(" ".repeat(indent))];
+            for l in text::wrap_lines(&text::plain_cells(&s, style), width.saturating_sub(indent).max(8), pad.clone(), pad) {
+                doc.push(l);
+            }
+        };
+        match &d.status {
+            DecisionStatus::Pending => put(format!("assumed while you were away: {}  (Enter keeps it)", a.text), warn),
+            DecisionStatus::Resolved { .. } if d.assumption_changed() => put(format!("audit changed the agent's answer \"{}\"", a.text), warn),
+            DecisionStatus::Resolved { .. } => put("audit kept the agent's answer".to_owned(), dim()),
+            DecisionStatus::Withdrawn => {}
+        }
+        let changed = state.changed_under(&d.id);
+        if !changed.is_empty() {
+            let what: Vec<String> = changed
+                .iter()
+                .map(|p| {
+                    let from = p.assumed.as_ref().map_or("", |a| a.text.as_str());
+                    let to = if let DecisionStatus::Resolved { text, .. } = &p.status { text.as_str() } else { "" };
+                    format!("{} changed from \"{from}\" to \"{to}\"", p.id)
+                })
+                .collect();
+            put(format!("may no longer apply: {}", what.join("; ")), Style::new().fg(Color::Red));
+        }
+        if !a.after.is_empty() {
+            let after: Vec<String> = a
+                .after
+                .iter()
+                .map(|p| {
+                    let answer = state.decision(p).map(|x| match (&x.status, &x.assumed) {
+                        (DecisionStatus::Resolved { text, .. }, _) => text.clone(),
+                        (_, Some(pa)) => format!("assumed {}", pa.text),
+                        _ => "open".to_owned(),
+                    });
+                    format!("{p} {} ({})", item_title(state, p), answer.unwrap_or_default())
+                })
+                .collect();
+            put(format!("depends on {}", after.join(", ")), dim());
+        }
+        let deps = state.dependents(&d.id);
+        if !deps.is_empty() && d.status == DecisionStatus::Pending {
+            let list: Vec<String> = deps.iter().map(|x| format!("{} {}", x.id, x.title)).collect();
+            put(format!("changing this affects: {}", list.join(", ")), dim());
+        }
     }
 
     /// Option chips, wrapped; the one matching the draft is highlighted.
@@ -360,6 +426,7 @@ impl Board<'_> {
             return self.end(doc, focus, start, cursor);
         }
         self.item_text(doc, width, &focus, lead, indent);
+        self.audit_lines(doc, width, indent, d);
         let pad = Span::raw(" ".repeat(indent));
         match &d.status {
             DecisionStatus::Resolved { text: t, .. } => {

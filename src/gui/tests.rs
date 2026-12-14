@@ -1004,3 +1004,59 @@ fn selected_items_and_elaborations_expand_and_collapse_together() {
     h.type_keys("zM");
     assert!(["d1", "d2", "t1", "r1", "r2", "r3"].iter().all(|id| !open(&h, id)));
 }
+
+#[test]
+fn assumed_decisions_come_first_as_a_tree_and_keep_resolves() {
+    let mut h = Harness::new(); // d1, d2 pending, t1
+    let op = |k: Kind| h.log.append(Actor::Operator, |_| Ok(k)).unwrap();
+    let agent = |k: Kind| h.log.append(Actor::Agent, |_| Ok(k)).unwrap();
+    let add = |id: &str, t: &str| Kind::DecisionAdd { id: id.into(), title: t.into(), context: None, options: vec![] };
+    let assume = |id: &str, text: &str, after: &[&str]| Kind::DecisionAssume {
+        id: id.into(),
+        text: text.into(),
+        after: after.iter().map(|a| a.to_string()).collect(),
+    };
+    agent(add("d3", "Steak rarity?"));
+    agent(add("d4", "Sauce?"));
+    op(Kind::Away { on: true });
+    agent(assume("d4", "pepper", &["d3"]));
+    agent(assume("d3", "rare", &["d2"]));
+    agent(assume("d2", "steak", &[]));
+    h.tab.reload_if_dirty_now();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let items: Vec<String> =
+        h.tab.nav.left.iter().filter_map(|f| if let Focus::Item(id) = f { Some(id.clone()) } else { None }).collect();
+    assert_eq!(items[..5], ["d2", "d3", "d4", "d1", "t1"], "audit first, parents before what depends on them");
+    let pending_group = h.tab.nav.mark_groups.iter().find(|g| g.contains(&"d1".to_owned())).unwrap();
+    assert_eq!(pending_group[..4], ["d2", "d3", "d4", "d1"], "shift-click ranges follow the screen");
+
+    // Keep = resolve with the agent's answer (the Keep button's action).
+    assert!(h.tab.send(Kind::DecisionResolve { id: "d2".into(), text: "steak".into() }));
+    h.tab.reload_if_dirty_now();
+    let s = h.state();
+    assert!(!s.decision("d2").unwrap().assumption_changed() && s.decision("d3").unwrap().awaits_audit());
+}
+
+#[test]
+fn away_toggle_targets_every_open_board() {
+    use todai_client::tab::{away_since, away_target};
+    let state = |away: Option<u64>| {
+        let mut s = todai_core::store::State::default();
+        s.away = away;
+        s
+    };
+    let (here, away, later) = (state(None), state(Some(5)), state(Some(9)));
+    assert!(away_target([&here, &away]), "anyone here: mark all away");
+    assert!(!away_target([&away, &later]), "all away: back");
+    assert!(away_target([]), "no boards: away (a no-op)");
+    assert_eq!(away_since([&away, &later]), Some(5));
+    assert_eq!(away_since([&here, &away]), None);
+
+    let mut h = Harness::new();
+    let mut out = None;
+    h.type_keys("g");
+    let raw = RawInput { events: vec![Event::Text("A".into())], ..Default::default() };
+    let _ = h.ctx.run_ui(raw, |ui| out = Some(super::input::handle(ui.ctx(), &mut h.tab, true)));
+    assert!(out.unwrap().toggle_away, "gA asks the window to toggle away");
+}

@@ -439,6 +439,70 @@ fn watch(path: &Path, dirty: Arc<AtomicBool>, wake: Wake) -> Result<notify::Reco
     Ok(w)
 }
 
+/// Away is per board (agents read it there), but the operator is one
+/// person: the toggle sets every open board. Returns whether it should now
+/// mark them away: yes unless all of them already are.
+pub fn away_target<'a>(states: impl IntoIterator<Item = &'a State>) -> bool {
+    let mut any = false;
+    for s in states {
+        if s.away.is_none() {
+            return true;
+        }
+        any = true;
+    }
+    !any
+}
+
+/// Since when the operator is away on every open board (the earliest), or
+/// `None` if they are here on any.
+pub fn away_since<'a>(states: impl IntoIterator<Item = &'a State>) -> Option<u64> {
+    let mut since: Option<u64> = None;
+    for s in states {
+        let t = s.away?;
+        since = Some(since.map_or(t, |x: u64| x.min(t)));
+    }
+    since
+}
+
+use todai_core::store::Decision;
+/// Unaudited assumed decisions as a tree: each one under the first of its
+/// `after` decisions that is also awaiting audit, with its depth. Board
+/// order otherwise.
+pub fn audit_order<'s>(audit: &[&'s Decision]) -> Vec<(&'s Decision, usize)> {
+    let in_audit = |id: &str| audit.iter().any(|d| d.id == id);
+    let parent = |d: &Decision| d.assumed.as_ref().and_then(|a| a.after.iter().find(|p| in_audit(p)).cloned());
+    let mut out: Vec<(&Decision, usize)> = Vec::new();
+    fn walk<'s>(
+        d: &'s Decision,
+        depth: usize,
+        audit: &[&'s Decision],
+        parent: &dyn Fn(&Decision) -> Option<String>,
+        out: &mut Vec<(&'s Decision, usize)>,
+    ) {
+        if out.iter().any(|(x, _)| x.id == d.id) {
+            return;
+        }
+        out.push((d, depth));
+        for c in audit.iter().filter(|c| parent(c).as_deref() == Some(d.id.as_str())) {
+            walk(c, depth + 1, audit, parent, out);
+        }
+    }
+    for d in audit.iter().filter(|d| parent(d).is_none()) {
+        walk(d, 0, audit, &parent, &mut out);
+    }
+    out
+}
+
+/// "12 min", "3 h": how long since `ms` (Unix ms).
+pub fn since_label(ms: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    match now.saturating_sub(ms) / 60_000 {
+        0 => "just now".to_owned(),
+        m if m < 120 => format!("{m} min"),
+        m => format!("{} h", m / 60),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

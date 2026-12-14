@@ -36,6 +36,7 @@ The status bar shows the current state: `NORMAL`, `INSERT`, `VISUAL`,
 | `za` · `space` | on a section header: toggle the section (`zo` open, `zc` close) |
 | `gt` · `gT` | next / previous tab |
 | `gb` | the board list (also `Ctrl+O`) |
+| `gA` | away / back on every open board: agents assume answers instead of waiting, for you to audit when back (also `Ctrl+Shift+A` and **Away** in the top bar) |
 
 ## Visual mode (selecting text)
 
@@ -116,6 +117,7 @@ Answer fields, todo notes and the elaboration message:
 | `Ctrl+W` | close the tab (also its `×`); asks first if items wait for you or you started an answer |
 | `Ctrl+O` | the board list (also `gb`, and **Boards** in the top bar) |
 | `Ctrl+Shift+F` | the flow tree (also `f`, and **Flow** in the top bar) |
+| `Ctrl+Shift+A` | away / back (also `gA`, and **Away** in the top bar) |
 | `Ctrl+Q` | close the window, after confirming (`Enter`/`y`, `Esc`/`n`); closing it from the compositor asks too; tabs are restored next time |
 | `Ctrl +` · `Ctrl -` | zoom; also moves the two-column breakpoint |
 
@@ -166,6 +168,13 @@ waits on it and no agent wrote for 7 days. It owns the keyboard while open.
   and elaborations, pending ones stay), and **Deselect all**.
 - **Zoom** on an item card opens the item in the overlay, with **Prev** /
   **Next**, **Elaborate** and **×**.
+- **Away** in the top bar tells the agents on every open board that you
+  are away: they stop waiting and assume answers instead. Back (**I'm
+  back**), the decisions they assumed wait at the top of Pending under
+  **Audit**, each under the decision it depends on, saying what was
+  assumed, what it depends on and what changing it affects. **Keep**
+  accepts the agent's answer; any other answer goes back to the agent as
+  a change to rework.
 - **Elaborations** fold: **more** / **less**, or click a collapsed preview.
   **Zoom** (or double-click the card) opens one in the overlay, with
   **Prev** / **Next**, **Follow up** and **×**.
@@ -194,6 +203,7 @@ differences, because terminals can't send some chords:
 | `Ctrl+Shift+L` (theme) | none: the terminal's own colours |
 | `Ctrl +` · `Ctrl -` (zoom) | none: elaborations get their own column at 120 columns |
 | `Ctrl+Shift+F` · **Flow** button (flow tree) | `f`; the tree and details sit side by side from 90 columns |
+| `Ctrl+Shift+A` · **Away** button | `gA`; the status line shows `AWAY` |
 
 While typing: `Ctrl+A` / `Ctrl+E` line start / end, `Ctrl+U` delete to line
 start, `Ctrl+W` or `Alt+Backspace` delete a word (so `Ctrl+W` closes the tab

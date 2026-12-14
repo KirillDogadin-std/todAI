@@ -598,3 +598,44 @@ fn selected_items_collapse_and_expand_together() {
     h.keys("za");
     assert!(h.nav().is_open(Section::Pending));
 }
+
+#[test]
+fn away_then_audit_keeps_with_enter_and_flags_what_depends() {
+    let mut h = Harness::new(100, 40);
+    h.keys("gA");
+    assert!(h.state().away.is_some(), "gA marks the operator away");
+    assert!(h.screen().contains("AWAY"), "{}", h.screen());
+    let agent = |h: &Harness, id: &str, text: &str, after: &[&str]| {
+        h.log
+            .append(Actor::Agent, |_| {
+                Ok(Kind::DecisionAssume { id: id.into(), text: text.into(), after: after.iter().map(|a| a.to_string()).collect() })
+            })
+            .unwrap();
+    };
+    agent(&h, "d2", "rare", &["d1"]);
+    agent(&h, "d1", "egui", &[]);
+    h.keys("gA");
+    assert!(h.state().away.is_none(), "gA again: back");
+    let s = h.screen();
+    assert!(s.contains("Audit: 2 decided while you were away"), "{s}");
+    assert!(s.contains("assumed while you were away: egui") && s.contains("changing this affects: d2"), "{s}");
+    assert!(s.contains("depends on d1 Use egui or iced? (assumed egui)"), "{s}");
+    assert!(s.find("▾ d1").unwrap() < s.find("▾ d2").unwrap(), "parent first");
+
+    // Enter on an assumed decision starts from the agent's answer: Enter again keeps it.
+    h.keys("j");
+    assert_eq!(h.cursor(), Some(item("d1")));
+    h.enter();
+    assert_eq!(h.app.tabs[0].tab.drafts.get("d1").map(String::as_str), Some("egui"));
+    h.enter();
+    assert!(!h.state().decision("d1").unwrap().assumption_changed());
+    h.app.tabs[0].tab.nav.set_open(Section::Done, true);
+    h.frame();
+    assert!(h.screen().contains("audit kept the agent's answer"), "{}", h.screen());
+
+    // Changing d2's parent instead flags d2.
+    h.log.append(Actor::Operator, |_| Ok(Kind::DecisionReopen { id: "d1".into() })).unwrap();
+    h.log.append(Actor::Operator, |_| Ok(Kind::DecisionResolve { id: "d1".into(), text: "iced".into() })).unwrap();
+    h.frame();
+    assert!(h.screen().contains("may no longer apply: d1 changed from \"egui\" to \"iced\""), "{}", h.screen());
+}

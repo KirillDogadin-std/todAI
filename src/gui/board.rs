@@ -37,12 +37,28 @@ impl Board<'_> {
         ScrollArea::vertical().id_salt("left").auto_shrink(false).show(ui, |ui| {
             let count = (pending.len() + todos.len()).to_string();
             self.section(ui, Section::Pending, "Pending", &count, |b, ui| {
-                b.nav.mark_groups.push(pending.iter().map(|d| d.id.clone()).chain(todos.iter().map(|t| t.id.clone())).collect());
+                let (audit, asked): (Vec<&Decision>, Vec<&Decision>) = pending.iter().partition(|d| d.awaits_audit());
+                let audit = todai_client::tab::audit_order(&audit);
+                b.nav.mark_groups.push(
+                    audit.iter().map(|(d, _)| d.id.clone()).chain(asked.iter().map(|d| d.id.clone())).chain(todos.iter().map(|t| t.id.clone())).collect(),
+                );
+                if !audit.is_empty() {
+                    let label = format!("Audit: {} decided while you were away", audit.len());
+                    ui.label(RichText::new(label).color(ui.visuals().warn_fg_color).strong());
+                    ui.add_space(2.0);
+                    for (d, depth) in &audit {
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(18.0 * *depth as f32);
+                            ui.vertical(|ui| b.decision_card(ui, d));
+                        });
+                    }
+                    ui.add_space(8.0);
+                }
                 subheading(ui, "Decisions");
-                if pending.is_empty() {
+                if asked.is_empty() {
                     ui.weak("Nothing to decide.");
                 }
-                for d in &pending {
+                for d in &asked {
                     b.decision_card(ui, d);
                 }
                 ui.add_space(8.0);
@@ -170,6 +186,7 @@ impl Board<'_> {
         self.nav.left.push(focus.clone());
         self.card(ui, &focus, |b, ui| {
             let Some(selected) = b.item_header(ui, &d.id, &focus) else { return };
+            b.audit_lines(ui, d);
             if !d.options.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     let draft = b.drafts.entry(d.id.clone()).or_default();
@@ -221,6 +238,73 @@ impl Board<'_> {
         });
     }
 
+    /// For a decision the agent assumed while the operator was away: what
+    /// it assumed (and a Keep button while unaudited), what it was assumed
+    /// on top of, and what would be affected by changing it.
+    fn audit_lines(&mut self, ui: &mut Ui, d: &Decision) {
+        let state = self.state;
+        let Some(a) = &d.assumed else { return };
+        let warn = ui.visuals().warn_fg_color;
+        let weak = ui.visuals().weak_text_color();
+        match &d.status {
+            DecisionStatus::Pending => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Assumed while you were away:").color(warn));
+                    ui.label(RichText::new(&a.text).strong());
+                    let keep = ui.small_button("Keep").on_hover_text("Resolve with the agent's answer");
+                    if keep.clicked() {
+                        self.out.push(Kind::DecisionResolve { id: d.id.clone(), text: a.text.clone() });
+                    }
+                });
+            }
+            DecisionStatus::Resolved { .. } if d.assumption_changed() => {
+                ui.label(RichText::new(format!("Audit changed the agent's answer \"{}\"", a.text)).color(warn));
+            }
+            DecisionStatus::Resolved { .. } => {
+                ui.label(RichText::new("Audit kept the agent's answer").color(weak));
+            }
+            DecisionStatus::Withdrawn => {}
+        }
+        let changed = state.changed_under(&d.id);
+        if !changed.is_empty() {
+            let what: Vec<String> = changed
+                .iter()
+                .map(|p| {
+                    let from = p.assumed.as_ref().map_or("", |a| a.text.as_str());
+                    let to = match &p.status {
+                        DecisionStatus::Resolved { text, .. } => text.as_str(),
+                        _ => "",
+                    };
+                    format!("{} changed from \"{from}\" to \"{to}\"", p.id)
+                })
+                .collect();
+            let text = format!("May no longer apply: {}", what.join("; "));
+            ui.add(Label::new(RichText::new(text).color(ui.visuals().error_fg_color)).wrap());
+        }
+        if !a.after.is_empty() {
+            let after: Vec<String> = a
+                .after
+                .iter()
+                .map(|p| {
+                    let answer = state.decision(p).map(|x| match (&x.status, &x.assumed) {
+                        (DecisionStatus::Resolved { text, .. }, _) => text.clone(),
+                        (_, Some(pa)) => format!("assumed {}", pa.text),
+                        _ => "open".to_owned(),
+                    });
+                    format!("{p} {} ({})", item_title(state, p), answer.unwrap_or_default())
+                })
+                .collect();
+            ui.add(Label::new(RichText::new(format!("Depends on {}", after.join(", "))).color(weak)).wrap());
+        }
+        let deps = state.dependents(&d.id);
+        if !deps.is_empty() && d.status == DecisionStatus::Pending {
+            let list: Vec<String> = deps.iter().map(|x| format!("{} {}", x.id, x.title)).collect();
+            let text = format!("Changing this affects: {}", list.join(", "));
+            ui.add(Label::new(RichText::new(text).color(weak)).wrap())
+                .on_hover_text("These were assumed given this answer; with another answer they may not make sense");
+        }
+    }
+
     /// Select all / Clear / Trash selected, above the finished items.
     /// "Select all" above the finished items; acting on the selection
     /// happens in the action bar.
@@ -246,6 +330,7 @@ impl Board<'_> {
         self.nav.left.push(focus.clone());
         self.card(ui, &focus, |b, ui| {
             let Some(selected) = b.item_header(ui, &d.id, &focus) else { return };
+            b.audit_lines(ui, d);
             match &d.status {
                 DecisionStatus::Resolved { text, .. } => {
                     ui.horizontal(|ui| {
@@ -704,3 +789,4 @@ pub fn item_zoom(ui: &mut Ui, md: &mut CommonMarkCache, state: &State, id: &str)
         });
     }
 }
+

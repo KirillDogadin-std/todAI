@@ -282,6 +282,17 @@ impl App {
     /// the real app.
     /// Opens the board list (local boards at once, servers' in the
     /// background; not in tests), or closes it.
+    /// Marks the operator away on every open board, or back if they are
+    /// away on all of them.
+    pub fn toggle_away(&mut self) {
+        let on = todai_client::tab::away_target(self.tabs.iter().map(|o| &o.tab.state));
+        for o in &mut self.tabs {
+            if o.tab.state.away.is_some() != on {
+                o.tab.send(Kind::Away { on });
+            }
+        }
+    }
+
     pub fn toggle_boards(&mut self) {
         self.boards = match self.boards {
             Some(_) => None,
@@ -618,7 +629,7 @@ impl App {
         if let Some(ids) = out.trash {
             o.tab.confirm_trash = Some(ids);
         }
-        let open_boards = out.open_boards;
+        let (open_boards, toggle_away) = (out.open_boards, out.toggle_away);
         if let Some(text) = out.copy {
             self.notice = Some(format!("copied {} characters", text.chars().count()));
             self.clipboard = Some(text);
@@ -627,6 +638,9 @@ impl App {
             ui::app_send(o, kind);
         }
         self.step_tab(out.tab_step);
+        if toggle_away {
+            self.toggle_away();
+        }
         if open_boards && self.boards.is_none() {
             self.toggle_boards();
         }

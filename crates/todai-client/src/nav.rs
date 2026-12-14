@@ -153,6 +153,8 @@ pub struct Outcome {
     pub copy: Option<String>,
     /// Open the board list (`gb`).
     pub open_boards: bool,
+    /// Mark the operator away, or back (`gA`).
+    pub toggle_away: bool,
 }
 
 pub struct Nav {
@@ -469,7 +471,7 @@ impl Nav {
                     if self.mode == Mode::Visual {
                         self.visual_to_prompt(state);
                     } else {
-                        self.activate(state);
+                        self.activate(state, drafts);
                     }
                 } else if key == Key::Escape {
                     self.prefix = None;
@@ -497,6 +499,7 @@ impl Nav {
                 ('g', 'g') => self.jump_edge(false),
                 ('g', 't') => out.tab_step = 1,
                 ('g', 'b') => out.open_boards = true,
+                ('g', 'A') => out.toggle_away = true,
                 ('g', 'T') => out.tab_step = -1,
                 // On an item or elaboration, z-commands fold it; on a
                 // section header, the section.
@@ -528,7 +531,7 @@ impl Nav {
             '[' => self.section_jump(-1),
             'h' => self.go_left(state),
             'l' => self.go_right(state),
-            'i' | 'a' => self.activate(state),
+            'i' | 'a' => self.activate(state, drafts),
             ' ' => match self.cursor.clone() {
                 Some(Focus::Section(_)) => self.toggle_section_at_cursor(),
                 Some(Focus::Item(id) | Focus::Elab(id)) if state.can_mark(&id) => self.toggle_mark(&id),
@@ -675,12 +678,19 @@ impl Nav {
     }
 
     /// Enter / i / a.
-    fn activate(&mut self, state: &State) {
+    fn activate(&mut self, state: &State, drafts: &mut HashMap<String, String>) {
         match self.cursor.clone() {
             Some(Focus::Section(s)) => self.set_open(s, !self.is_open(s)),
             Some(Focus::Item(id)) => {
                 let pending_decision = state.decision(&id).is_some_and(|d| d.status == DecisionStatus::Pending);
                 let pending_todo = state.todo(&id).is_some_and(|t| t.done.is_none());
+                // Auditing: start from the agent's answer, so Enter keeps it.
+                if let Some(a) = state.decision(&id).filter(|d| d.awaits_audit()).and_then(|d| d.assumed.as_ref()) {
+                    let draft = drafts.entry(id.clone()).or_default();
+                    if draft.is_empty() {
+                        *draft = a.text.clone();
+                    }
+                }
                 if pending_decision || pending_todo {
                     self.focus_request = Some(FocusRequest::Input(id));
                 }

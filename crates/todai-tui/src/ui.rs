@@ -53,6 +53,7 @@ pub const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("za  space", "on a section header: toggle it (zo / zc open / close)"),
             ("gt  gT", "next / previous tab"),
             ("gb", "board list (also Ctrl+O)"),
+            ("gA", "away / back: agents assume answers for you to audit"),
         ],
     ),
     (
@@ -493,6 +494,11 @@ fn status_line(f: &mut Frame, app: &App, r: Rect) {
         _ => "NORMAL",
     };
     let mut spans = vec![Span::styled(format!(" {mode} "), Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED)), Span::raw(" ")];
+    if let Some(since) = todai_client::tab::away_since(app.tabs.iter().map(|o| &o.tab.state)) {
+        let s = format!(" AWAY {} · gA back ", todai_client::tab::since_label(since));
+        spans.push(Span::styled(s, Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::REVERSED)));
+        spans.push(Span::raw(" "));
+    }
     if let Some(p) = tab.and_then(|t| t.nav.prefix) {
         spans.push(Span::raw(format!("{p} ")));
     }

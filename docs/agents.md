@@ -48,6 +48,21 @@ In short:
 Reading updates marks them as seen (an `ack` event in the board), so each
 update is delivered once, whichever path delivers it.
 
+### Away and audit
+
+The operator can mark themselves away (`away` event; the window's **Away**
+button sets it on every open board). Agents learn it as an update and
+stop waiting: they record the answer they would recommend with `todai
+assume BOARD dN "answer" [--after dM]` (or `add-decision --assume`), and
+go on. `--after` names the decisions whose answer led to the question, so
+the operator sees what a changed answer affects. Assuming is refused
+while the operator is present.
+
+Back, the operator audits: resolving an assumed decision reaches the
+agent as **kept** or **CHANGED**; a change lists the decisions assumed on
+top of it, which the agent withdraws or re-asks. Older todai versions
+(before away) refuse boards that contain these events.
+
 ## How a session finds its board
 
 Adapters look for the line `todai: attached <path>` in the agent's shell tool

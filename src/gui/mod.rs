@@ -60,6 +60,7 @@ const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("za  space", "on a section header: toggle it (zo / zc open / close)"),
             ("gt  gT", "next / previous tab"),
             ("gb", "board list (also Ctrl+O)"),
+            ("gA", "away / back: agents assume answers for you to audit (Ctrl+Shift+A)"),
         ],
     ),
     (
@@ -129,6 +130,7 @@ const CHEATSHEET: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+W", "close tab (asks if items wait or an answer is started)"),
             ("Ctrl+O", "board list"),
             ("Ctrl+Shift+F", "flow tree"),
+            ("Ctrl+Shift+A", "away / back"),
             ("Ctrl+Q", "close window (asks first; tabs are restored next time)"),
             ("Ctrl +  Ctrl -", "zoom (also moves the two-column breakpoint)"),
         ],
@@ -397,11 +399,25 @@ impl App {
         if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
             self.toggle_flow();
         }
+        if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A) {
+            self.toggle_away();
+        }
         if shortcut(Modifiers::NONE, Key::F1) {
             self.cheatsheet = !self.cheatsheet;
         }
         if self.cheatsheet && shortcut(Modifiers::NONE, Key::Escape) {
             self.cheatsheet = false;
+        }
+    }
+
+    /// Marks the operator away on every open board, or back if they are
+    /// away on all of them.
+    fn toggle_away(&mut self) {
+        let on = todai_client::tab::away_target(self.tabs.iter().map(|t| &t.state));
+        for t in &mut self.tabs {
+            if t.state.away.is_some() != on {
+                t.send(Kind::Away { on });
+            }
         }
     }
 
@@ -623,7 +639,7 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let (mut theme, mut input, mut help, mut boards, mut flow, mut close) = (false, false, false, false, false, None);
+        let (mut theme, mut input, mut help, mut boards, mut flow, mut away, mut close) = (false, false, false, false, false, false, None);
         Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (i, t) in self.tabs.iter().enumerate() {
@@ -664,6 +680,21 @@ impl App {
                         .clicked();
                     help = ui.small_button("?").on_hover_text("Keyboard cheatsheet (? or F1)").clicked();
                     boards = ui.small_button("Boards").on_hover_text("Tracked boards: open, create, archive, delete (Ctrl+O, gb)").clicked();
+                    let since = todai_client::tab::away_since(self.tabs.iter().map(|t| &t.state));
+                    away = match since {
+                        Some(t) => ui
+                            .add(egui::Button::new(
+                                RichText::new(format!("Away {} · I'm back", todai_client::tab::since_label(t)))
+                                    .color(ui.visuals().warn_fg_color)
+                                    .strong(),
+                            ).small())
+                            .on_hover_text("Agents are assuming answers; you audit them on return (Ctrl+Shift+A, gA)")
+                            .clicked(),
+                        None => ui
+                            .small_button("Away")
+                            .on_hover_text("Tell agents you are away: they assume answers instead of waiting, for you to audit later (Ctrl+Shift+A, gA)")
+                            .clicked(),
+                    };
                     if let Some(t) = self.tabs.get(self.active) {
                         flow = ui
                             .small_button(flow_label(&t.state))
@@ -690,6 +721,9 @@ impl App {
         }
         if flow {
             self.toggle_flow();
+        }
+        if away {
+            self.toggle_away();
         }
     }
 
@@ -820,6 +854,9 @@ impl eframe::App for App {
             }
             if o.open_boards && self.boards.is_none() {
                 self.toggle_boards(&ctx);
+            }
+            if o.toggle_away {
+                self.toggle_away();
             }
             self.step_tab(o.tab_step);
         }
