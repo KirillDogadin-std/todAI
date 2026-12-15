@@ -4,15 +4,16 @@ decisions people made, and store them as decision-memory cards. Meant to be
 run once per project.
 
     cd CLONE
-    mine-decisions.py mine --dry-run          # what it would read, rough tokens
-    mine-decisions.py mine --max-tokens 300000
-    $EDITOR CARDS.md                          # delete or fix cards
-    mine-decisions.py apply CARDS.md          # runs `todai memory add` per card
+    todai memory mine --dry-run          # what it would read, rough tokens
+    todai memory mine --max-tokens 300000
+    $EDITOR CARDS.md                     # delete or fix cards
+    todai memory apply CARDS.md          # runs `todai memory add` per card
 
 Needs `gh` or `glab` logged in to the project's host (self-hosted ones work:
 `glab auth login --hostname gitlab.example.com`), `todai`, and a model:
 `claude` by default, or any command given with --llm. Thread text is sent to that model. See
-docs/mining.md for how it works.
+docs/mining.md for how it works. Built into todai; also runs on its own, as
+`mine-decisions.py mine` and `mine-decisions.py apply`.
 """
 
 import argparse
@@ -29,6 +30,10 @@ import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import quote
+
+# Set by `todai memory mine`: the todai that runs this, to add cards with.
+TODAI = os.environ.get("TODAI_EXE")
+PROG = "todai memory" if TODAI else Path(sys.argv[0]).name
 
 EXTRACT = """\
 You extract decisions from issue and pull/merge request threads, for a
@@ -594,7 +599,7 @@ def mine(args):
     except RuntimeError as e:
         sys.exit(f"merging failed: {e}\nrun again: what was read is kept")
     blocks = [b for b in (card_md(c, flatlist) for c in cards) if b]
-    write(out, HEADER.format(repo=f"{host}/{repo}", prog=Path(sys.argv[0]).name, file=out) + "\n".join(blocks))
+    write(out, HEADER.format(repo=f"{host}/{repo}", prog=PROG, file=out) + "\n".join(blocks))
     cost = f", ${model.cost:.2f} at list price" if model.cost else ""
     say(f"{model.spent:,} tokens used{cost}")
     say(f"{len(blocks)} cards to review: {out}")
@@ -613,7 +618,7 @@ def apply(args):
         keys = fields.get("keys", "")
         # --new-key: a near-identical existing key is still reused, only the
         # "is this a synonym?" question is answered with "keep mine".
-        cmd = ["todai", "memory", "add", f"--gist={gist}", f"--class={fields.get('class') or 'context'}",
+        cmd = [TODAI or "todai", "memory", "add", f"--gist={gist}", f"--class={fields.get('class') or 'context'}",
                f"--key={keys}", f"--new-key={keys}"]
         r = subprocess.run(cmd, input=body, capture_output=True, text=True, cwd=args.project)
         if r.returncode:
@@ -630,7 +635,7 @@ def apply(args):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(required=True)
     m = sub.add_parser("mine", help="read threads, write a file of cards to review")
     m.add_argument("--repo", help="OWNER/NAME, HOST/OWNER/NAME or a URL (default: `origin` of the clone you are in)")

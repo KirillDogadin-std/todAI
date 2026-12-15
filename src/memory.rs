@@ -2,6 +2,7 @@
 //! is `crates/todai-memory`; this is argument parsing, finding the project's
 //! database, and reading the card text agents pipe in.
 
+use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
@@ -87,9 +88,45 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Find the decisions people made in a GitHub or GitLab project's issues
+    /// and pull/merge requests, as a file of cards to review. Needs python3
+    /// and `gh` or `glab`; `--help` lists the options.
+    #[command(disable_help_flag = true)]
+    Mine {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+    /// Add the reviewed cards of a file written by `mine`.
+    #[command(disable_help_flag = true)]
+    Apply {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+}
+
+/// The mining tool. A script, because it runs once per project and is
+/// mostly prompts and calls to other programs; it also works on its own.
+const MINE: &str = include_str!("../scripts/mine-decisions.py");
+
+/// Becomes the mining script. Only returns if python3 can't be started.
+fn mine(command: &str, args: &[OsString]) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    // -I: `-c` would otherwise import modules from the current directory,
+    // which is somebody's project.
+    let err = std::process::Command::new("python3")
+        .args(["-I", "-c", MINE, command])
+        .args(args)
+        .env("TODAI_EXE", std::env::current_exe()?)
+        .exec();
+    Err(err).context("`todai memory mine` and `apply` need python3")
 }
 
 pub fn run(cmd: Cmd) -> Result<()> {
+    match &cmd {
+        Cmd::Mine { args } => return mine("mine", args),
+        Cmd::Apply { args } => return mine("apply", args),
+        _ => {}
+    }
     let root = project_root()?;
     let path = todai_memory::path_for(&root).context("no state directory: set HOME or XDG_STATE_HOME")?;
     let mut memory = Memory::open(&path)?;
@@ -180,6 +217,7 @@ pub fn run(cmd: Cmd) -> Result<()> {
                 }
             }
         }
+        Cmd::Mine { .. } | Cmd::Apply { .. } => unreachable!("handled above, without opening the memory"),
     }
     Ok(())
 }

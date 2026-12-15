@@ -1,19 +1,20 @@
 # Mining decisions from issues and pull requests
 
-`scripts/mine-decisions.py` fills a project's [decision memory](memory.md)
+`todai memory mine` fills a project's [decision memory](memory.md)
 from its past: it reads issues and pull/merge requests, finds what people
-deliberately decided there, and turns it into cards. It is a separate tool,
-meant to be run once per project; todai itself doesn't depend on it.
+deliberately decided there, and turns it into cards. It is meant to be run
+once per project.
 
-Needs Python 3.9+, `todai`, a model (`claude` by default), and the CLI of
-the project's host, logged in: `gh` or `glab`.
+It is a Python script (`scripts/mine-decisions.py`) built into `todai`, so
+there is nothing more to download. It needs Python 3.9+, a model (`claude`
+by default), and the CLI of the project's host, logged in: `gh` or `glab`.
 
 ```sh
-cd my-project                                        # the clone; host and path come from `origin`
-mine-decisions.py mine --dry-run                     # threads and rough tokens, no model calls
-mine-decisions.py mine --range 1-200 --max-tokens 300000
-$EDITOR my-project-decisions.md                      # delete or fix cards
-mine-decisions.py apply my-project-decisions.md      # runs `todai memory add` for each
+cd my-project                                   # the clone; host and path come from `origin`
+todai memory mine --dry-run                     # threads and rough tokens, no model calls
+todai memory mine --range 1-200 --max-tokens 300000
+$EDITOR my-project-decisions.md                 # delete or fix cards
+todai memory apply my-project-decisions.md      # runs `todai memory add` for each
 ```
 
 ## How it works
@@ -57,7 +58,7 @@ kept in `$XDG_STATE_HOME/todai/mine/` and cost nothing.
 
 ```sh
 glab auth login --hostname gitlab.example.com        # or: gh auth login --hostname ...
-mine-decisions.py mine --repo https://gitlab.example.com/group/project
+todai memory mine --repo https://gitlab.example.com/group/project
 ```
 
 A host with `gitlab` in its name is taken as GitLab; for other names, the

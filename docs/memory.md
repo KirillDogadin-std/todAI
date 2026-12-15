@@ -85,7 +85,7 @@ too: nothing has been decided about this yet. `show` prints everything.
 
 ## Filling it from past issues and reviews
 
-`scripts/mine-decisions.py` reads a GitHub or GitLab project's issues and
+`todai memory mine` reads a GitHub or GitLab project's issues and
 pull/merge requests and proposes cards for the decisions people made there:
 see [mining.md](mining.md).
 
