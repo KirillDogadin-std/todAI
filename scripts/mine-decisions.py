@@ -19,6 +19,7 @@ docs/mining.md for how it works. Built into todai; also runs on its own, as
 import argparse
 import concurrent.futures as futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -130,9 +131,10 @@ def write(path, text):
 
 # ---- 1. fetch ----
 
-def api(cli, host, path):
-    """Every page of a list. `gh` and `glab` share this command line."""
-    r = subprocess.run([cli, "api", "--hostname", host, "--paginate", path], capture_output=True, text=True)
+def api(cli, host, path, paginate=True):
+    """A list, every page of it or one. `gh` and `glab` share this command line."""
+    cmd = [cli, "api", "--hostname", host] + ["--paginate"] * paginate + [path]
+    r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         err = r.stderr.strip()
         hint = f"\nlog in: {cli} auth login --hostname {host}" if re.search(r"\b40[13]\b|auth login", err) else ""
@@ -163,31 +165,39 @@ def post(by, role, at, url, body, file=None):
     return {"by": by or "ghost", "role": role, "at": at or "", "url": url, "file": file, "body": clean(body)}
 
 
-class GitHub:
+class Forge:
+    def get(self, path):
+        return api(self.cli, self.host, f"{self.base}/{path}")
+
+    def newest(self, path):
+        """Page by page, newest first, for callers that stop early."""
+        for page in itertools.count(1):
+            items = api(self.cli, self.host, f"{self.base}/{path}&page={page}", paginate=False)
+            yield from items
+            if len(items) < 100:
+                return
+
+
+class GitHub(Forge):
     cli = "gh"
 
     def __init__(self, host, repo):
         self.host, self.base = host, f"repos/{repo}"
 
-    def get(self, path):
-        return api(self.cli, self.host, f"{self.base}/{path}")
-
-    def threads(self, kind, since):
-        """Every issue and pull request, without its comments."""
-        out = []
-        for i in self.get("issues?state=all&per_page=100" + (f"&since={since}T00:00:00Z" if since else "")):
+    def threads(self, kind, since, lazy=False):
+        """The issues and pull requests, newest first, without their comments."""
+        for i in (self.newest if lazy else self.get)("issues?state=all&per_page=100" + (f"&since={since}T00:00:00Z" if since else "")):
             pr = i.get("pull_request")
             if kind != "all" and (kind == "prs") != bool(pr):
                 continue
             merged = pr and pr.get("merged_at")
-            out.append({
+            yield {
                 "id": f"#{i['number']}", "number": i["number"], "kind": "pull request" if pr else "issue",
                 "title": i["title"], "open": i["state"] == "open", "updated_at": i["updated_at"],
                 "date": (i.get("closed_at") or i["updated_at"])[:10],
                 "outcome": "merged" if merged else " ".join(filter(None, [i["state"], i.get("state_reason")])),
                 "closer": (i.get("closed_by") or {}).get("login"), "comments": i["comments"], "posts": self.posts([i]),
-            })
-        return out
+            }
 
     def posts(self, raw):
         return [post((p.get("user") or {}).get("login"), p.get("author_association") or "NONE",
@@ -203,14 +213,11 @@ class GitHub:
         return self.posts(raw)
 
 
-class GitLab:
+class GitLab(Forge):
     cli = "glab"
 
     def __init__(self, host, repo):
         self.host, self.base, self.members = host, f"projects/{quote(repo, safe='')}", None
-
-    def get(self, path):
-        return api(self.cli, self.host, f"{self.base}/{path}")
 
     def role(self, user):
         if self.members is None:
@@ -218,29 +225,28 @@ class GitLab:
         level = self.members.get(user, 0)  # 50 owner, 40 maintainer, 30 developer
         return "OWNER" if level >= 50 else "MEMBER" if level >= 30 else "NONE"
 
-    def threads(self, kind, since):
+    def threads(self, kind, since, lazy=False):
         try:
             self.members = {m["username"]: m["access_level"] for m in self.get("members/all?per_page=100")}
         except RuntimeError as e:
             say(f"can't list members, so nobody's role is known: {str(e).splitlines()[0]}")
-        out, query = [], "?scope=all&per_page=100" + (f"&updated_after={since}T00:00:00Z" if since else "")
+        query = "?scope=all&per_page=100" + (f"&updated_after={since}T00:00:00Z" if since else "")
         # Issues and merge requests are numbered separately: #12 is not !12.
         for what, sign, name in (("issues", "#", "issue"), ("merge_requests", "!", "merge request")):
             if kind == ("prs" if what == "issues" else "issues"):
                 continue
-            for i in self.get(what + query):
+            for i in (self.newest if lazy else self.get)(what + query):
                 done = i.get("merged_at") or i.get("closed_at")
                 who = i.get("merge_user") or i.get("merged_by") or i.get("closed_by") or {}
                 first = post(i["author"]["username"], self.role(i["author"]["username"]), i["created_at"],
                              i["web_url"], i.get("description"))
-                out.append({
+                yield {
                     "id": f"{sign}{i['iid']}", "number": i["iid"], "kind": name, "title": i["title"],
                     "open": i["state"] == "opened", "updated_at": i["updated_at"],
                     "date": (done or i["updated_at"])[:10], "outcome": i["state"], "closer": who.get("username"),
                     "comments": i["user_notes_count"], "url": i["web_url"],
                     "posts": [] if self.bot(first["by"]) else [first],
-                })
-        return out
+                }
 
     @staticmethod
     def bot(user):  # project and group access tokens, and GitLab's own
@@ -538,13 +544,16 @@ def mine(args):
         d.mkdir(parents=True, exist_ok=True)
 
     say(f"listing {host}/{repo} ...")
-    items = [t for t in forge.threads(args.kind, args.since)
-             if (not args.range or in_range(t["number"], args.range))
-             and (args.state == "all" or t["open"] == (args.state == "open"))]
-    if args.latest:  # of each kind, as GitLab numbers them separately
-        items.sort(key=lambda t: -t["number"])
-        prs = [t for t in items if t["kind"] != "issue"]
-        items = [t for t in items if t["kind"] == "issue"][:args.latest] + prs[:args.latest]
+
+    def wanted(t):
+        return ((not args.range or in_range(t["number"], args.range))
+                and (args.state == "all" or t["open"] == (args.state == "open")))
+
+    if args.latest:  # so many of each kind, without listing the whole project
+        items = [t for kind in (("issues", "prs") if args.kind == "all" else (args.kind,))
+                 for t in itertools.islice(filter(wanted, forge.threads(kind, args.since, lazy=True)), args.latest)]
+    else:
+        items = list(filter(wanted, forge.threads(args.kind, args.since)))
     with futures.ThreadPoolExecutor(args.jobs) as pool:
         threads = list(pool.map(lambda t: fetch(forge, t, raw), items))
 
@@ -600,7 +609,8 @@ def mine(args):
     if skipped or failed:
         say("run again to continue; threads already read are kept and cost nothing")
     if not flatlist:
-        sys.exit("no decisions found" if not failed else 1)
+        say(f"no decisions found; {model.spent:,} tokens used")
+        sys.exit(1 if failed else 0)
 
     say(f"merging {len(flatlist)} decisions ...")
     brief = [{"id": i, **{k: d[k] for k in ("date", "thread", "open", "gist", "context", "why", "rejected", "not_when")}}

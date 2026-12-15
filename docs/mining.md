@@ -33,6 +33,9 @@ todai memory apply my-project-decisions.md      # runs `todai memory add` for ea
    is stored until you run `apply`, which notes each card's id in the file,
    so running it again adds only what is missing.
 
+"No decisions found" is a normal answer for a batch of fresh bug reports and
+small fixes. GitHub Discussions are not read.
+
 The links to the deciding posts are stored in the card's context.
 
 ## Options
