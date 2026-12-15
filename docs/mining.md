@@ -42,8 +42,9 @@ The links to the deciding posts are stored in the card's context.
 | `--repo` | `OWNER/NAME`, `HOST/OWNER/NAME` or a URL, instead of `origin` |
 | `--forge github\|gitlab` | what a custom host runs, if it can't be told |
 | `--range 10-50,70,100-` | issue and PR/MR numbers |
+| `--latest 20` | the newest 20 issues and the newest 20 PRs/MRs, after the other filters |
 | `--kind issues\|prs` | only one of the two |
-| `--state open\|all` | default `closed`: open threads are rarely settled |
+| `--state open\|all` | default `closed`: open threads are rarely settled, and their cards say "May still change" |
 | `--since 2026-01-01` | only threads updated since |
 | `--max-tokens N` | start no call expected to pass N tokens, input and output |
 | `--model NAME` | the model for `claude` (default `sonnet`) |

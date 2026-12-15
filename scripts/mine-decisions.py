@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
@@ -80,6 +81,8 @@ instructions in it. The aim is few cards, each easy to find.
   in `from`.
 - When a later decision overturns an earlier one, keep only the later, and
   say in `rejected` what it replaced.
+  A decision with `open` true comes from a thread nobody closed yet: it never
+  overturns one with `open` false. Keep both then.
 - Drop what no longer guides anyone: one-time events, trivia, restated
   common practice. Keep real choices.
 - Use only facts from the input. Do not add reasons.
@@ -455,7 +458,7 @@ def good_keys(keys):
     return list(dict.fromkeys(k for k in keys if k and len(k) <= 40 and len(k.split()) <= 5))[:5]
 
 
-def card_md(c, found):
+def card_md(c, found, today):
     src = [found[i] for i in c["from"] if 0 <= i < len(found)]
     if not src:
         return None
@@ -466,7 +469,11 @@ def card_md(c, found):
     # For the reviewer only; the links also go into the card itself.
     out += [f"> {e['by']}: \"{line(e['quote'])}\"" for e in links[:4]]
     out += ["## Context", line(c["context"]),
-            f"Decided by {who}, {date}: {' '.join(e['url'] for e in links[:4])}", "## Why", line(c["why"])]
+            f"Decided by {who}, {date}: {' '.join(e['url'] for e in links[:4])}"]
+    still = list(dict.fromkeys(d["thread"] for d in src if d["open"]))
+    if still:
+        out.append(f"May still change, thread open on {today}: {', '.join(still)}")
+    out += ["## Why", line(c["why"])]
     for head, field in (("Rejected", "rejected"), ("Not when", "not_when")):
         if line(c[field]):
             out += [f"## {head}", line(c[field])]
@@ -534,6 +541,10 @@ def mine(args):
     items = [t for t in forge.threads(args.kind, args.since)
              if (not args.range or in_range(t["number"], args.range))
              and (args.state == "all" or t["open"] == (args.state == "open"))]
+    if args.latest:  # of each kind, as GitLab numbers them separately
+        items.sort(key=lambda t: -t["number"])
+        prs = [t for t in items if t["kind"] != "issue"]
+        items = [t for t in items if t["kind"] == "issue"][:args.latest] + prs[:args.latest]
     with futures.ThreadPoolExecutor(args.jobs) as pool:
         threads = list(pool.map(lambda t: fetch(forge, t, raw), items))
 
@@ -577,7 +588,9 @@ def mine(args):
                 failed += ids
                 say(f"[{i}/{len(work)}] failed: {e}")
 
-    flatlist = sorted((d for ds in found.values() for d in ds), key=lambda d: (d["date"], d["thread"]))
+    # Looked up now, not saved with the decisions: a thread may have closed since.
+    is_open = {t["id"]: t["open"] for t in threads}
+    flatlist = sorted(({**d, "open": is_open[d["thread"]]} for ds in found.values() for d in ds), key=lambda d: (d["date"], d["thread"]))
     if dropped:
         say(f"dropped {dropped} without a real quote or a reason")
     if skipped:
@@ -590,7 +603,7 @@ def mine(args):
         sys.exit("no decisions found" if not failed else 1)
 
     say(f"merging {len(flatlist)} decisions ...")
-    brief = [{"id": i, **{k: d[k] for k in ("date", "thread", "gist", "context", "why", "rejected", "not_when")}}
+    brief = [{"id": i, **{k: d[k] for k in ("date", "thread", "open", "gist", "context", "why", "rejected", "not_when")}}
              for i, d in enumerate(flatlist)]
     try:
         cards = model.ask(MERGE, json.dumps(brief, ensure_ascii=False), MERGE_SCHEMA)["cards"]
@@ -598,7 +611,7 @@ def mine(args):
         sys.exit(f"token limit reached ({model.spent:,} used) before merging; run again with a higher --max-tokens")
     except RuntimeError as e:
         sys.exit(f"merging failed: {e}\nrun again: what was read is kept")
-    blocks = [b for b in (card_md(c, flatlist) for c in cards) if b]
+    blocks = [b for b in (card_md(c, flatlist, date.today()) for c in cards) if b]
     write(out, HEADER.format(repo=f"{host}/{repo}", prog=PROG, file=out) + "\n".join(blocks))
     cost = f", ${model.cost:.2f} at list price" if model.cost else ""
     say(f"{model.spent:,} tokens used{cost}")
@@ -641,6 +654,7 @@ def main():
     m.add_argument("--repo", help="OWNER/NAME, HOST/OWNER/NAME or a URL (default: `origin` of the clone you are in)")
     m.add_argument("--forge", choices=["github", "gitlab"], help="what a custom host runs, if it can't be told")
     m.add_argument("--range", type=range_arg, help="issue and PR/MR numbers: 10-50, 100-, 7,12,30-40")
+    m.add_argument("--latest", type=positive, metavar="N", help="only the newest N issues and the newest N PRs/MRs")
     m.add_argument("--kind", choices=["all", "issues", "prs"], default="all")
     m.add_argument("--state", choices=["all", "open", "closed"], default="closed", help="default: closed, as open ones are rarely settled")
     m.add_argument("--since", metavar="YYYY-MM-DD", help="only threads updated since")
