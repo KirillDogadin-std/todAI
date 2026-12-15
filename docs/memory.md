@@ -83,6 +83,12 @@ the phrase → key that found it. "No key near these phrases" is an answer
 too: nothing has been decided about this yet. `show` prints everything.
 `--json` on `show`, `find` and `keys` is for scripts.
 
+## Filling it from past issues and reviews
+
+`scripts/mine-decisions.py` reads a GitHub or GitLab project's issues and
+pull/merge requests and proposes cards for the decisions people made there:
+see [mining.md](mining.md).
+
 ## Getting better with use
 
 The aim is **few cards, found in few tries**. Three things make that
